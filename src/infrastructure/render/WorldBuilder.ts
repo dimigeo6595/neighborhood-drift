@@ -28,6 +28,7 @@ export function buildWorld(data: TrackData, world: TrackWorld, shadows: boolean)
   const root = new THREE.Group();
   root.add(buildGround(data, shadows));
   root.add(buildRoads(data, shadows));
+  if (data.plazas?.length) root.add(buildPlazas(data.plazas, shadows));
   root.add(buildMarkings(data));
   root.add(buildBuildings(data.buildings, shadows));
   root.add(buildRoofDetails(data.buildings));
@@ -99,6 +100,31 @@ function buildRoads(data: TrackData, shadows: boolean): THREE.Group {
     group.add(sw, road);
   }
   return group;
+}
+
+/** Paved squares (plateies): marble-ish paving slabs. */
+function buildPlazas(plazas: Vec2[][], shadows: boolean): THREE.Mesh {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  for (const poly of plazas) {
+    const tris = THREE.ShapeUtils.triangulateShape(poly.map((p) => new THREE.Vector2(p.x, p.z)), []);
+    for (const [a, b, c] of tris) {
+      const p0 = poly[a], p1 = poly[b], p2 = poly[c];
+      const cross = (p1.x - p0.x) * (p2.z - p0.z) - (p1.z - p0.z) * (p2.x - p0.x);
+      for (const p of cross < 0 ? [p0, p1, p2] : [p0, p2, p1]) {
+        pos.push(p.x, 0.09, p.z);
+        uv.push(p.x / 2.5, p.z / 2.5);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  const tex = sidewalkTexture();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: tex, color: 0xf3eee4, roughness: 0.8 }));
+  m.receiveShadow = shadows;
+  return m;
 }
 
 /** Lane dashes and zebra crossings (instanced quads). */

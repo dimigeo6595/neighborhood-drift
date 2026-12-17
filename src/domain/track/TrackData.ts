@@ -24,6 +24,8 @@ export interface TrackData {
   /** Track limits: solid barriers (Trackmania-style) that keep you on the route. */
   barriers: Barrier[];
   trees: Vec2[];
+  /** Paved pedestrian squares (rendered as paving; drivable like any open ground). */
+  plazas?: Vec2[][];
   /** Playable area; outside of it there are invisible walls. */
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** Medal thresholds in milliseconds (lower is better). */

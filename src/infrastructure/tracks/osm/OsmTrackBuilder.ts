@@ -19,6 +19,8 @@ export interface OsmTrackOptions {
   origin?: LatLon;
   /** Route through these points, in order (snapped to the nearest street). */
   waypoints?: LatLon[];
+  /** Route through these OSM node ids, in order (exact; takes precedence over waypoints). */
+  viaNodes?: string[];
   /** Target length of an automatically generated route, in meters. */
   targetLength?: number;
   seed?: number;
@@ -34,6 +36,13 @@ const DRIVABLE = new Set([
 ]);
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+
+/** Width of the drivable lane laid across a pedestrian square. */
+const PLAZA_LANE = 9;
+
+function isPlaza(w: OsmWay): boolean {
+  return w.tags.place === 'square' || (w.tags.highway === 'pedestrian' && w.tags.area === 'yes') || w.tags['area:highway'] === 'pedestrian';
+}
 
 /** Typical carriageway widths by road class (meters), used when OSM has no width tag. */
 const DEFAULT_WIDTH: Record<string, number> = {
@@ -144,6 +153,30 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
     if (pts.length >= 2) roads.push({ points: pts, width, major });
   }
 
+  // ---------------------------------------------------------------- plazas
+  // Squares become paved open ground, and we add "virtual streets" straight across them,
+  // so a route can cut through the middle of the square (that's the fun line).
+  const plazas: Vec2[][] = [];
+  for (const w of osm.ways) {
+    if (!isPlaza(w)) continue;
+    const poly = w.refs.map((r) => osm.nodes.get(r)).filter((n) => !!n).map((n) => project(n!.lat, n!.lon));
+    if (poly.length > 2 && dist(poly[0], poly[poly.length - 1]) < 0.01) poly.pop();
+    if (poly.length < 3) continue;
+    plazas.push(poly.map(round));
+    const near = [...graph.values()].filter((g) => g.edges.length && distToPolygon(g.p, poly) < 9);
+    for (let i = 0; i < near.length; i++) {
+      for (let j = i + 1; j < near.length; j++) {
+        const a = near[i];
+        const c = near[j];
+        const mid = { x: (a.p.x + c.p.x) / 2, z: (a.p.z + c.p.z) / 2 };
+        const len = dist(a.p, c.p);
+        if (len < 15 || !pointInPolygon(mid, poly) || a.edges.some((e) => e.to === c.id)) continue;
+        a.edges.push({ to: c.id, len, width: PLAZA_LANE, major: false });
+        c.edges.push({ to: a.id, len, width: PLAZA_LANE, major: false });
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- bounds
   const bounds = b
     ? (() => {
@@ -157,17 +190,30 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
 
   // ---------------------------------------------------------------- route
   const rng = createRng(opt.seed ?? 6595);
-  const routeIds = opt.waypoints?.length
-    ? routeThroughWaypoints(graph, opt.waypoints.map((w) => project(w.lat, w.lon)))
-    : autoRoute(graph, rng, opt.targetLength ?? 1300, inside);
+  const routeIds = opt.viaNodes?.length
+    ? routeThroughNodes(graph, opt.viaNodes)
+    : opt.waypoints?.length
+      ? routeThroughWaypoints(graph, opt.waypoints.map((w) => project(w.lat, w.lon)))
+      : autoRoute(graph, rng, opt.targetLength ?? 1300, inside);
   if (routeIds.length < 2) throw new Error('Could not find a route on this map');
 
+  // A route that comes back to where it started (a loop) stops short, so the
+  // finish straight never overlaps the start area.
+  if (routeIds.length > 3 && routeIds[0] === routeIds[routeIds.length - 1]) {
+    trimEnd(routeIds, graph, 22);
+  }
   const rawPts = routeIds.map((id) => graph.get(id)!.p);
   const rawWidths = routeIds.slice(0, -1).map((id, i) => graph.get(id)!.edges.find((e) => e.to === routeIds[i + 1])?.width ?? 6.5);
   const keep = simplify(rawPts, 0.8);
   const route = keep.map((i) => rawPts[i]);
   const widths = keep.slice(0, -1).map((i, k) => Math.min(...rawWidths.slice(i, keep[k + 1])));
   const halfWidths = widths.map((w) => w / 2 + SIDEWALK);
+  // The playable area must contain the whole route, even where it leaves the export box a little.
+  const re = extents(route, 40);
+  bounds.minX = Math.min(bounds.minX, re.minX);
+  bounds.maxX = Math.max(bounds.maxX, re.maxX);
+  bounds.minZ = Math.min(bounds.minZ, re.minZ);
+  bounds.maxZ = Math.max(bounds.maxZ, re.maxZ);
 
   // Cumulative distances along the route.
   const cum = [0];
@@ -231,7 +277,7 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
 
   // ---------------------------------------------------------------- gates
   const startDist = Math.min(14, total * 0.05);
-  const runoff = Math.min(45, total * 0.06);
+  const runoff = Math.min(35, total * 0.05);
   const finishDist = total - runoff;
   const nCheckpoints = Math.max(3, Math.min(8, Math.round(total / 230)));
   const gateAt = (d: number): Gate => {
@@ -259,11 +305,13 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
   for (const s of straights) {
     const w = Math.min(...widths.slice(s.fromSeg, s.toSeg + 1));
     const heading = headingOf(route, s.fromSeg);
-    if (s.length >= 170 && w >= 5 && kickers < 3) {
-      const kd = s.start + 70;
-      const pd = s.start + 30;
-      if (!nearGate(kd, 25) && !nearGate(pd, 12)) {
-        ramps.push({ kind: 'kicker', center: round(at(kd).p), heading, length: 15, width: Math.min(w - 0.4, 8), height: s.length > 230 ? 2.8 : 2.3 });
+    if (s.length >= 160 && w >= 4.5 && kickers < 3) {
+      // Needs a run-up for speed and ~90 m after the lip to fly, land and brake.
+      const offset = [70, 55, 85, 45].find((o) => s.length - o >= 90 && !nearGate(s.start + o, 22) && !nearGate(s.start + o - 40, 10));
+      if (offset !== undefined) {
+        const kd = s.start + offset;
+        const pd = kd - 40;
+        ramps.push({ kind: 'kicker', center: round(at(kd).p), heading, length: 15, width: Math.min(w - 0.4, 8), height: s.length > 230 ? 2.8 : 2.4 });
         boostPads.push({ center: round(at(pd).p), heading, length: 8, width: Math.min(w - 0.6, 6) });
         kickers++;
         continue;
@@ -287,6 +335,21 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
   // ---------------------------------------------------------------- trees
   const trees: Vec2[] = [];
   for (const n of osm.nodes.values()) if (n.tags.natural === 'tree') trees.push(round(project(n.lat, n.lon)));
+  // Squares get trees (outside the racing line).
+  const routeDist = (p: Vec2) => {
+    let best = Infinity;
+    for (let i = 0; i < route.length - 1; i++) best = Math.min(best, distToSegment(p, route[i], route[i + 1]));
+    return best;
+  };
+  for (const pl of plazas) {
+    const e = extents(pl, 0);
+    for (let i = 0; i < 60; i++) {
+      const p = { x: e.minX + rng() * (e.maxX - e.minX), z: e.minZ + rng() * (e.maxZ - e.minZ) };
+      if (pointInPolygon(p, pl) && distToPolygon(p, pl) === 0 && routeDist(p) > PLAZA_LANE / 2 + SIDEWALK + 1.5 && !trees.some((t) => dist(t, p) < 5)) {
+        trees.push(round(p));
+      }
+    }
+  }
   for (let d = 5; d < total; d += 13) {
     if (rng() < 0.45) continue;
     const { p, seg } = at(d);
@@ -311,6 +374,7 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
     boostPads,
     barriers: buildCorridor(route, halfWidths).map((w) => ({ a: round(w.a), b: round(w.b) })),
     trees,
+    plazas,
     bounds,
     medals: { author: 0, gold: 0, silver: 0, bronze: 0 },
   };
@@ -334,6 +398,62 @@ function calibrateMedals(data: TrackData, length: number): Medals {
 }
 
 // ------------------------------------------------------------------ routing
+
+function routeThroughNodes(graph: Map<string, GraphNode>, ids: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length - 1; i++) {
+    if (!graph.has(ids[i]) || !graph.has(ids[i + 1])) throw new Error(`Node ${ids[i]} or ${ids[i + 1]} is not on a street`);
+    const path = dijkstra(graph, ids[i], ids[i + 1]);
+    if (!path.length) throw new Error(`No street connection between ${ids[i]} and ${ids[i + 1]}`);
+    out.push(...(out.length ? path.slice(1) : path));
+  }
+  return out;
+}
+
+/** Cuts `meters` off the end of a node route, adding an interpolated end node. */
+function trimEnd(ids: string[], graph: Map<string, GraphNode>, meters: number): void {
+  let left = meters;
+  while (ids.length > 2) {
+    const a = graph.get(ids[ids.length - 2])!.p;
+    const b = graph.get(ids[ids.length - 1])!.p;
+    const l = dist(a, b);
+    if (l > left + 1) {
+      const t = (l - left) / l;
+      const id = `trim-${ids[ids.length - 1]}`;
+      const edge = graph.get(ids[ids.length - 2])!.edges.find((e) => e.to === ids[ids.length - 1]);
+      const p = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+      graph.set(id, { id, p, edges: [] });
+      graph.get(ids[ids.length - 2])!.edges.push({ to: id, len: l - left, width: edge?.width ?? 6.5, major: false });
+      ids[ids.length - 1] = id;
+      return;
+    }
+    left -= l;
+    ids.pop();
+  }
+}
+
+function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) : 0;
+  return Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t));
+}
+
+function distToPolygon(p: Vec2, poly: Vec2[]): number {
+  if (pointInPolygon(p, poly)) return 0;
+  let best = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const l2 = dx * dx + dz * dz;
+    const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) : 0;
+    best = Math.min(best, Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t)));
+  }
+  return best;
+}
 
 function routeThroughWaypoints(graph: Map<string, GraphNode>, points: Vec2[]): string[] {
   const nodes = [...graph.values()].filter((n) => n.edges.length > 0);
@@ -585,7 +705,7 @@ function findStraights(route: Vec2[], cum: number[]) {
   for (let i = 1; i <= route.length - 1; i++) {
     const end = i === route.length - 1;
     const turn = end ? 0 : Math.abs(wrapAngle(headingOf(route, i) - headingOf(route, from)));
-    if (end || turn > 0.1) {
+    if (end || turn > 0.13) {
       out.push({ start: cum[from], length: cum[i] - cum[from], fromSeg: from, toSeg: i - 1 });
       from = i;
     }

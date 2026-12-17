@@ -8,16 +8,21 @@ export interface TrackEntry {
   source: TrackSource;
 }
 
-/** Lazily loads a generated track JSON, so each map is only downloaded when chosen. */
-const json = (load: () => Promise<{ default: unknown }>): TrackSource => ({
-  load: async () => (await load()).default as TrackData,
-});
-
 /**
- * Track registry. Generated real-world tracks (npm run import-osm) are added here.
- * The first entry is the default.
+ * Generated real-world tracks (npm run import-osm) are discovered automatically:
+ * every JSON file in this folder becomes a track, loaded lazily when chosen.
+ * Note: *.json here is git-ignored by default, because a real map shows where someone lives.
  */
+const generated = import.meta.glob<{ default: TrackData }>('./*.json');
+
+const LABELS: Record<string, string> = {
+  'plateia-makrygianni': 'Πλατεία Μακρυγιάννη',
+};
+
 export const TRACKS: TrackEntry[] = [
+  ...Object.entries(generated).map(([path, load]) => {
+    const id = path.replace(/^\.\/|\.json$/g, '');
+    return { id, label: LABELS[id] ?? id, source: { load: async () => (await load()).default } };
+  }),
   { id: 'demo', label: 'Δοκιμαστική γειτονιά', source: new ProceduralNeighborhoodSource() },
 ];
-void json;
