@@ -19,6 +19,7 @@ function arena(extra: Partial<TrackData> = {}): TrackWorld {
     buildings: [],
     ramps: [],
     boostPads: [],
+    barriers: [],
     trees: [],
     bounds: { minX: -2000, maxX: 2000, minZ: -2000, maxZ: 2000 },
     medals: { author: 0, gold: 0, silver: 0, bronze: 0 },
@@ -83,6 +84,41 @@ describe('CarPhysics', () => {
       maxY = Math.max(maxY, car.pos.y);
     }
     expect(maxY).toBeGreaterThan(4);
+  });
+
+  it('kicker jumps land clean without any air input (landing assist)', () => {
+    const world = arena({
+      ramps: [{ kind: 'kicker', center: { x: 0, z: 120 }, heading: 0, length: 17, width: 9, height: 3.2 }],
+    });
+    const physics = new CarPhysics();
+    const car = createCarState({ x: 0, z: 0 }, 0, 100);
+    const lands: boolean[] = [];
+    for (let t = 0; t < 8 / DT; t++) {
+      physics.step(car, input({ throttle: 1, boost: t * DT > 2 }), world, DT);
+      for (const e of car.events) if (e.type === 'land') lands.push(e.clean);
+    }
+    expect(lands.length).toBeGreaterThan(0);
+    expect(lands.every(Boolean)).toBe(true);
+  });
+
+  it('a sloppy jump with accidental pitch still lands clean', () => {
+    const { events } = run(arena(), 3, (t) => input({ throttle: 1, jump: t > 0.5 && t < 0.6, pitch: t > 0.6 && t < 0.9 ? 1 : 0 }));
+    expect(events).toContain('land');
+    const physics = new CarPhysics();
+    const car = createCarState({ x: 0, z: 0 }, 0, 0);
+    let clean = true;
+    for (let t = 0; t < 3 / DT; t++) {
+      const time = t * DT;
+      physics.step(car, input({ throttle: 1, jump: time > 0.5 && time < 0.6, pitch: time > 0.6 && time < 0.9 ? 1 : 0 }), arena(), DT);
+      for (const e of car.events) if (e.type === 'land') clean = clean && e.clean;
+    }
+    expect(clean).toBe(true);
+  });
+
+  it('barriers stop the car, even at top speed (no tunnelling)', () => {
+    const world = arena({ barriers: [{ a: { x: -30, z: 200 }, b: { x: 30, z: 200 } }] });
+    const { car } = run(world, 8, input({ throttle: 1, boost: true }));
+    expect(car.pos.z).toBeLessThan(200);
   });
 
   it('buildings are solid walls', () => {

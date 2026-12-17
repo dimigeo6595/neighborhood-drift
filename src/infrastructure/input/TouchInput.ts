@@ -1,102 +1,76 @@
 import type { InputSource } from '../../application/Game';
 import type { RaceCommand } from '../../domain/race/RaceSimulation';
-import { clamp } from '../../domain/math/vec';
+import { SteeringFilter } from './SteeringFilter';
 
-type ButtonName = 'brake' | 'drift' | 'boost' | 'jump';
+type ButtonName = 'left' | 'right' | 'gas' | 'brake' | 'drift' | 'boost' | 'jump';
 
 /**
  * On-screen touch controls.
- * Left half: floating stick (x = steer, y = air pitch / flip direction).
- * Right side: JUMP, BOOST, DRIFT, BRAKE. Throttle is automatic, like most mobile racers.
- * Multi-touch is tracked per pointer id, so you can steer, drift and boost at once.
+ *
+ * Left thumb:  ◀ ▶ (digital, smoothed into analog steering).
+ * Right thumb: GAS, BRAKE, and DRIFT / BOOST / JUMP, which also keep the gas on,
+ * so one thumb can rock between them without ever lifting off the throttle.
+ *
+ * Each pad tracks its pointers and hit-tests on every move, so you can slide
+ * a thumb from one button to the next (no lift needed).
  */
 export class TouchInput implements InputSource {
   readonly root: HTMLElement;
   private readonly held = new Map<number, ButtonName>();
-  private stickId: number | null = null;
-  private stickOrigin = { x: 0, y: 0 };
-  private stick = { x: 0, y: 0 };
-  private readonly knob: HTMLElement;
-  private readonly base: HTMLElement;
-  private restart = false;
+  private readonly buttons = new Map<ButtonName, HTMLElement>();
+  private readonly steering = new SteeringFilter();
   private respawn = false;
-  autoThrottle = true;
 
   constructor(parent: HTMLElement) {
-    this.root = el('div', 'touch');
+    this.root = document.createElement('div');
+    this.root.className = 'touch';
     this.root.innerHTML = `
-      <div class="stick-zone"></div>
-      <div class="stick-base"><div class="stick-knob"></div></div>
-      <div class="btns">
-        <button data-b="brake" class="tb tb-brake">BRAKE</button>
-        <button data-b="drift" class="tb tb-drift">DRIFT</button>
-        <button data-b="boost" class="tb tb-boost">BOOST</button>
-        <button data-b="jump" class="tb tb-jump">JUMP</button>
+      <div class="pad pad-left">
+        <div class="tb tb-left" data-b="left"><span>◀</span></div>
+        <div class="tb tb-right" data-b="right"><span>▶</span></div>
+      </div>
+      <div class="pad pad-right">
+        <div class="tb tb-jump" data-b="jump"><span>JUMP</span></div>
+        <div class="tb tb-drift" data-b="drift"><span>DRIFT</span></div>
+        <div class="tb tb-boost" data-b="boost"><span>BOOST</span></div>
+        <div class="tb tb-brake" data-b="brake"><span>ΦΡΕΝΟ</span></div>
+        <div class="tb tb-gas" data-b="gas"><span>ΓΚΑΖΙ</span></div>
       </div>`;
     parent.appendChild(this.root);
-    this.base = this.root.querySelector('.stick-base')!;
-    this.knob = this.root.querySelector('.stick-knob')!;
-    const zone = this.root.querySelector<HTMLElement>('.stick-zone')!;
+    for (const el of this.root.querySelectorAll<HTMLElement>('.tb')) this.buttons.set(el.dataset.b as ButtonName, el);
 
-    zone.addEventListener('pointerdown', (e) => {
-      if (this.stickId !== null) return;
-      this.stickId = e.pointerId;
-      zone.setPointerCapture(e.pointerId);
-      this.stickOrigin = { x: e.clientX, y: e.clientY };
-      this.base.style.left = `${e.clientX}px`;
-      this.base.style.top = `${e.clientY}px`;
-      this.base.classList.add('on');
-      this.updateStick(e.clientX, e.clientY);
-    });
-    zone.addEventListener('pointermove', (e) => {
-      if (e.pointerId === this.stickId) this.updateStick(e.clientX, e.clientY);
-    });
-    const endStick = (e: PointerEvent) => {
-      if (e.pointerId !== this.stickId) return;
-      this.stickId = null;
-      this.stick = { x: 0, y: 0 };
-      this.knob.style.transform = 'translate(-50%, -50%)';
-      this.base.classList.remove('on');
-    };
-    zone.addEventListener('pointerup', endStick);
-    zone.addEventListener('pointercancel', endStick);
-
-    for (const btn of this.root.querySelectorAll<HTMLButtonElement>('.tb')) {
-      const name = btn.dataset.b as ButtonName;
-      btn.addEventListener('pointerdown', (e) => {
+    for (const pad of this.root.querySelectorAll<HTMLElement>('.pad')) {
+      pad.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        btn.setPointerCapture(e.pointerId);
-        this.held.set(e.pointerId, name);
-        btn.classList.add('on');
-        navigator.vibrate?.(8);
+        pad.setPointerCapture(e.pointerId);
+        this.track(e);
       });
-      const up = (e: PointerEvent) => {
+      pad.addEventListener('pointermove', (e) => {
+        if (pad.hasPointerCapture(e.pointerId)) this.track(e);
+      });
+      const end = (e: PointerEvent) => {
         this.held.delete(e.pointerId);
-        if (![...this.held.values()].includes(name)) btn.classList.remove('on');
+        this.refresh();
       };
-      btn.addEventListener('pointerup', up);
-      btn.addEventListener('pointercancel', up);
-      btn.addEventListener('contextmenu', (e) => e.preventDefault());
+      pad.addEventListener('pointerup', end);
+      pad.addEventListener('pointercancel', end);
+      pad.addEventListener('contextmenu', (e) => e.preventDefault());
     }
   }
 
-  private updateStick(x: number, y: number): void {
-    const R = 55;
-    let dx = x - this.stickOrigin.x;
-    let dy = y - this.stickOrigin.y;
-    const len = Math.hypot(dx, dy);
-    if (len > R) {
-      dx *= R / len;
-      dy *= R / len;
-    }
-    // Small dead zone, then a slightly progressive curve for fine steering.
-    const shape = (v: number, dead: number) => {
-      const a = Math.max(0, Math.abs(v) - dead) / (1 - dead);
-      return Math.sign(v) * Math.pow(a, 1.3);
-    };
-    // Big vertical dead zone: steering should never pitch the car by accident.
-    this.stick = { x: shape(dx / R, 0.08), y: shape(-dy / R, 0.4) };
-    this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  private track(e: PointerEvent): void {
+    const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.tb');
+    const name = target?.dataset.b as ButtonName | undefined;
+    const prev = this.held.get(e.pointerId);
+    if (name) this.held.set(e.pointerId, name);
+    else this.held.delete(e.pointerId);
+    if (name && name !== prev) navigator.vibrate?.(6);
+    this.refresh();
+  }
+
+  private refresh(): void {
+    const active = new Set(this.held.values());
+    for (const [name, el] of this.buttons) el.classList.toggle('on', active.has(name));
   }
 
   private isHeld(name: ButtonName): boolean {
@@ -109,51 +83,30 @@ export class TouchInput implements InputSource {
     this.respawn = down;
   }
 
-  pressRestart(): void {
-    this.restart = true;
-  }
-
   read(): RaceCommand {
     const brake = this.isHeld('brake');
+    const drift = this.isHeld('drift');
+    const boost = this.isHeld('boost');
+    const jump = this.isHeld('jump');
+    const gas = this.isHeld('gas') || drift || boost || jump;
+    const target = (this.isHeld('right') ? 1 : 0) - (this.isHeld('left') ? 1 : 0);
     return {
-      throttle: brake ? -1 : this.autoThrottle ? 1 : 0,
-      steer: clamp(this.stick.x, -1, 1),
-      pitch: clamp(this.stick.y, -1, 1),
-      drift: this.isHeld('drift'),
-      boost: this.isHeld('boost'),
-      jump: this.isHeld('jump'),
+      throttle: brake ? -1 : gas ? 1 : 0,
+      steer: this.steering.update(target),
+      pitch: 0,
+      drift,
+      boost,
+      jump,
       respawn: this.respawn,
     };
   }
 
-  /** Touch controls only drive the car when the device is actually touch-capable. */
   setVisible(v: boolean): void {
     this.root.style.display = v ? '' : 'none';
   }
 
+  /** Restart is a HUD button; nothing to consume here. */
   consumeRestart(): boolean {
-    const r = this.restart;
-    this.restart = false;
-    return r;
+    return false;
   }
-}
-
-/** Throttle only applies on touch devices; elsewhere this adapter stays neutral. */
-export class TouchInputGate implements InputSource {
-  enabled = false;
-  constructor(private readonly touch: TouchInput) {}
-  read(): RaceCommand {
-    const r = this.touch.read();
-    if (!this.enabled) r.throttle = 0;
-    return r;
-  }
-  consumeRestart(): boolean {
-    return this.touch.consumeRestart();
-  }
-}
-
-function el(tag: string, cls: string): HTMLElement {
-  const e = document.createElement(tag);
-  e.className = cls;
-  return e;
 }

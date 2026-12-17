@@ -1,5 +1,10 @@
-import { forwardOf, pointInPolygon, rightOf, type Vec2 } from '../math/vec';
-import type { BoostPad, Building, Ramp, TrackData } from './TrackData';
+import { forwardOf, pointInPolygon, rightOf, segmentsIntersect, type Vec2 } from '../math/vec';
+import type { Barrier, BoostPad, Building, Ramp, TrackData } from './TrackData';
+
+/** Collision half-thickness of a barrier (a bit wider than it looks, so nothing tunnels through). */
+export const BARRIER_HALF_THICKNESS = 0.55;
+/** Barriers are solid far above their visual height: you can't jump out of the track. */
+export const BARRIER_HEIGHT = 60;
 
 /**
  * Uniform spatial hash grid: answers "which objects are near this point?" in O(1)
@@ -52,6 +57,7 @@ export class TrackWorld {
   private readonly buildingGrid = new SpatialGrid<IndexedBuilding>(24);
   private readonly rampGrid = new SpatialGrid<Ramp>(24);
   private readonly padGrid = new SpatialGrid<BoostPad>(24);
+  private readonly barrierGrid = new SpatialGrid<Barrier>(16);
 
   constructor(readonly data: TrackData) {
     for (const b of data.buildings) {
@@ -70,16 +76,35 @@ export class TrackWorld {
       const ext = Math.max(r.length, r.width) / 2 + 1;
       this.rampGrid.insert(r, r.center.x - ext, r.center.z - ext, r.center.x + ext, r.center.z + ext);
     }
+    for (const w of data.barriers) {
+      const t = BARRIER_HALF_THICKNESS + 0.8;
+      this.barrierGrid.insert(
+        w,
+        Math.min(w.a.x, w.b.x) - t,
+        Math.min(w.a.z, w.b.z) - t,
+        Math.max(w.a.x, w.b.x) + t,
+        Math.max(w.a.z, w.b.z) + t,
+      );
+    }
     for (const p of data.boostPads) {
       const ext = Math.max(p.length, p.width) / 2 + 1;
       this.padGrid.insert(p, p.center.x - ext, p.center.z - ext, p.center.x + ext, p.center.z + ext);
     }
   }
 
-  /** Height of the drivable surface at (x, z). */
-  groundHeight(x: number, z: number): number {
+  /**
+   * Height of the solid surface at (x, z).
+   * Pass includeBarriers = false for things that should ignore track limits (e.g. the camera).
+   */
+  groundHeight(x: number, z: number, includeBarriers = true): number {
     const b = this.data.bounds;
     if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) return 1000; // boundary wall
+
+    if (includeBarriers) {
+      for (const w of this.barrierGrid.query(x, z)) {
+        if (distToSegment(x, z, w.a, w.b) < BARRIER_HALF_THICKNESS) return BARRIER_HEIGHT;
+      }
+    }
 
     let h = 0;
     for (const r of this.rampGrid.query(x, z)) {
@@ -95,6 +120,14 @@ export class TrackWorld {
     return h;
   }
 
+  /** Swept test: does moving from `from` to `to` pass straight through a barrier? */
+  crossesBarrier(from: Vec2, to: Vec2): boolean {
+    for (const w of this.barrierGrid.query(to.x, to.z)) {
+      if (segmentsIntersect(from, to, w.a, w.b)) return true;
+    }
+    return false;
+  }
+
   /** Returns the boost pad under (x, z), if any. */
   boostPadAt(x: number, z: number): BoostPad | undefined {
     for (const pad of this.padGrid.query(x, z)) {
@@ -103,6 +136,15 @@ export class TrackWorld {
     }
     return undefined;
   }
+}
+
+function distToSegment(x: number, z: number, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  let t = l2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(x - (a.x + dx * t), z - (a.z + dz * t));
 }
 
 /** Converts a world point into a ramp/pad's local frame (along its heading, and sideways). */

@@ -47,6 +47,8 @@ export interface CarConfig {
   airRollRate: number;
   badLandingAngle: number;
   badLandingSpeedFactor: number;
+  airLevelRate: number;
+  landingAssistHeight: number;
 
   // Body
   stepHeight: number;
@@ -86,16 +88,18 @@ export const DEFAULT_CAR: Readonly<CarConfig> = Object.freeze({
   miniTurboTime: 0.55,
 
   gravity: 24,
-  jumpImpulse: 9,
-  doubleJumpImpulse: 7.5,
+  jumpImpulse: 10,
+  doubleJumpImpulse: 8,
   flipImpulse: 11,
   flipDuration: 0.55,
   flipWindow: 1.5,
   airYawRate: 2.8,
   airPitchRate: 3.2,
   airRollRate: 4.2,
-  badLandingAngle: 1.0,
-  badLandingSpeedFactor: 0.55,
+  badLandingAngle: 1.5,
+  badLandingSpeedFactor: 0.8,
+  airLevelRate: 2.6,
+  landingAssistHeight: 5,
 
   stepHeight: 0.6,
   wallBounce: 0.25,

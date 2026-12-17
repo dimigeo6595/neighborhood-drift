@@ -10,14 +10,26 @@ export interface HudActions {
   respawn(down: boolean): void;
   toggleSound(): boolean;
   toggleQuality(): void;
+  selectTrack(id: string): void;
+  tracks: { id: string; label: string; active: boolean }[];
   soundOn: boolean;
   quality: 'high' | 'low';
   touch: boolean;
 }
 
+const SLOGANS = [
+  'ΤΟ ΣΤΕΝΟ ΣΟΥ ΕΙΝΑΙ ΠΙΣΤΑ',
+  'DRIFT ΜΕΧΡΙ ΤΟ ΠΕΡΙΠΤΕΡΟ',
+  'ΣΠΑΣΕ ΤΟ ΡΕΚΟΡ ΤΗΣ ΓΕΙΤΟΝΙΑΣ',
+  'Ο GHOST ΣΟΥ ΣΕ ΠΕΡΙΜΕΝΕΙ',
+  'ΧΩΡΙΣ ΠΑΡΚΑΡΙΣΜΑ ΣΤΗ ΔΙΠΛΗ ΣΕΙΡΑ',
+  'BOOST · FLIP · REPEAT',
+  'ΚΑΘΕ ΧΙΛΙΟΣΤΟ ΜΕΤΡΑΕΙ',
+];
+
 /**
  * DOM overlay: timer, speed, boost, splits, minimap, countdown, menu and results.
- * Subscribes to game events; reads state once per frame. Holds no game logic.
+ * Subscribes to game events and reads state once per frame. Holds no game logic.
  */
 export class Hud {
   private readonly el: HTMLElement;
@@ -25,6 +37,8 @@ export class Hud {
   private splitTimer = 0;
   private centerTimer = 0;
   private readonly minimap: Minimap;
+  private lastSpeed = -1;
+  private lastTime = '';
 
   constructor(
     parent: HTMLElement,
@@ -33,7 +47,7 @@ export class Hud {
   ) {
     this.el = document.createElement('div');
     this.el.className = 'hud';
-    this.el.innerHTML = TEMPLATE;
+    this.el.innerHTML = template(actions);
     parent.appendChild(this.el);
     this.minimap = new Minimap(this.$<HTMLCanvasElement>('.minimap'), game);
 
@@ -44,43 +58,47 @@ export class Hud {
     this.$('.ib-menu').addEventListener('click', () => actions.menu());
     const resp = this.$('.ib-respawn');
     resp.addEventListener('pointerdown', () => actions.respawn(true));
-    resp.addEventListener('pointerup', () => actions.respawn(false));
-    resp.addEventListener('pointerleave', () => actions.respawn(false));
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) resp.addEventListener(ev, () => actions.respawn(false));
     const snd = this.$('.btn-sound');
-    snd.textContent = actions.soundOn ? 'Ήχος: ON' : 'Ήχος: OFF';
-    snd.addEventListener('click', () => (snd.textContent = actions.toggleSound() ? 'Ήχος: ON' : 'Ήχος: OFF'));
-    const q = this.$('.btn-quality');
-    q.textContent = actions.quality === 'high' ? 'Γραφικά: Υψηλά' : 'Γραφικά: Χαμηλά';
-    q.addEventListener('click', () => actions.toggleQuality());
-    this.$('.help-keys').style.display = actions.touch ? 'none' : '';
-    this.$('.help-touch').style.display = actions.touch ? '' : 'none';
+    snd.addEventListener('click', () => (snd.textContent = actions.toggleSound() ? 'ΗΧΟΣ ON' : 'ΗΧΟΣ OFF'));
+    this.$('.btn-quality').addEventListener('click', () => actions.toggleQuality());
+    for (const b of this.el.querySelectorAll<HTMLElement>('.track-chip')) {
+      b.addEventListener('click', () => actions.selectTrack(b.dataset.id!));
+    }
 
     const data = game.world.data;
     this.$('.track-name').textContent = data.name;
     this.$('.track-sub').textContent = data.subtitle;
     const m = data.medals;
     this.$('.medal-table').innerHTML = (['author', 'gold', 'silver', 'bronze'] as const)
-      .map((k) => `<div class="mt-row" data-m="${k}"><span class="medal m-${k}"></span>${MEDAL_LABEL[k]}<b>${formatTime(m[k])}</b></div>`)
+      .map((k) => `<div class="mt" data-m="${k}"><i class="medal m-${k}"></i><span>${MEDAL_LABEL[k]}</span><b>${formatTime(m[k])}</b></div>`)
       .join('');
+    this.$('.dare b').textContent = formatTime(m.author);
 
     game.events.on('phase', (p) => this.onPhase(p));
-    game.events.on('countdown', (n) => this.center(n === 0 ? 'GO!' : String(n), n === 0 ? 'go' : 'count', 0.7));
+    game.events.on('countdown', (n) => this.center(n === 0 ? 'GO!' : String(n), n === 0 ? 'go' : 'count', 0.75));
     game.events.on('checkpoint', (e) => {
-      this.$('.cp').textContent = `CP ${e.index + 1}/${e.total}`;
+      this.$('.cp b').textContent = `${e.index + 1}/${e.total}`;
       const split = this.$('.split');
       split.innerHTML = `<span class="split-time">${formatTime(e.timeMs)}</span>${
         e.diffMs !== undefined ? `<span class="split-diff ${e.diffMs <= 0 ? 'faster' : 'slower'}">${formatDiff(e.diffMs)}</span>` : ''
       }`;
+      split.classList.remove('show');
+      void split.offsetWidth; // restart the CSS animation
       split.classList.add('show');
-      this.splitTimer = 2.2;
+      this.splitTimer = 2.4;
     });
     game.events.on('car', (e) => {
       if (e.type === 'driftEnd' && e.score > 150) {
-        this.center(`DRIFT ${e.score}${e.miniTurbo ? ' · TURBO' : ''}`, 'drift', 1.1);
+        this.center(`DRIFT +${e.score}${e.miniTurbo ? ' · TURBO' : ''}`, 'drift', 1.1);
       } else if (e.type === 'flip') {
-        this.center('FLIP', 'trick', 0.6);
+        this.center('FLIP!', 'trick', 0.7);
       } else if (e.type === 'land' && !e.clean) {
-        this.center('ΚΑΚΗ ΠΡΟΣΓΕΙΩΣΗ', 'bad', 0.9);
+        this.center('ΑΟΥΤΣ', 'bad', 0.8);
+      } else if (e.type === 'land' && e.impact > 14) {
+        this.center('ΠΤΗΣΗ!', 'trick', 0.6);
+      } else if (e.type === 'turboPad') {
+        this.center('TURBO', 'turbo', 0.5);
       }
     });
     game.events.on('respawn', () => this.center('CHECKPOINT', 'trick', 0.5));
@@ -91,17 +109,19 @@ export class Hud {
   private center(text: string, kind: string, seconds: number): void {
     const c = this.$('.center-msg');
     c.textContent = text;
-    c.className = `center-msg show ${kind}`;
+    c.className = `center-msg ${kind}`;
+    void c.offsetWidth;
+    c.classList.add('show');
     this.centerTimer = seconds;
   }
 
   private onPhase(p: GamePhase): void {
     this.el.dataset.phase = p;
     this.$('.menu').classList.toggle('show', p === 'menu');
-    this.$('.results').classList.toggle('show', false);
+    this.$('.results').classList.remove('show');
     if (p === 'menu') this.refreshMenuBest();
     if (p === 'countdown') {
-      this.$('.cp').textContent = `CP 0/${this.game.world.data.gates.length - 1}`;
+      this.$('.cp b').textContent = `0/${this.game.world.data.gates.length - 1}`;
       this.$('.split').classList.remove('show');
     }
   }
@@ -110,36 +130,55 @@ export class Hud {
     const best = this.game.best;
     const el = this.$('.menu-best');
     if (!best) {
-      el.innerHTML = 'Δεν έχεις χρόνο ακόμα';
+      el.innerHTML = '<span class="nobest">Κανένας χρόνος ακόμα.<br>Γράψε ιστορία.</span>';
       return;
     }
     const medal = medalFor(best.timeMs, this.game.world.data.medals);
-    el.innerHTML = `Ρεκόρ <b>${formatTime(best.timeMs)}</b> <span class="medal m-${medal}"></span>`;
-    this.el.querySelectorAll<HTMLElement>('.mt-row').forEach((r) => r.classList.toggle('got', best.timeMs <= this.game.world.data.medals[r.dataset.m as 'gold']));
+    el.innerHTML = `<span>ΤΟ ΡΕΚΟΡ ΣΟΥ</span><b>${formatTime(best.timeMs)}</b><i class="medal m-${medal}"></i>`;
+    this.el.querySelectorAll<HTMLElement>('.mt').forEach((r) =>
+      r.classList.toggle('got', best.timeMs <= this.game.world.data.medals[r.dataset.m as 'gold']),
+    );
   }
 
   private showResults(timeMs: number, medal: MedalName, isNewBest: boolean, diffMs?: number, bestMs?: number): void {
     const r = this.$('.results');
+    const medals = this.game.world.data.medals;
     this.$('.res-time').textContent = formatTime(timeMs);
-    this.$('.res-medal').innerHTML = medal === 'none' ? 'Χωρίς μετάλλιο' : `<span class="medal big m-${medal}"></span>${MEDAL_LABEL[medal]}`;
+    const rm = this.$('.res-medal');
+    rm.className = `res-medal m-${medal}`;
+    rm.innerHTML = medal === 'none' ? '<span>ΧΩΡΙΣ<br>ΜΕΤΑΛΛΙΟ</span>' : `<span>${MEDAL_LABEL[medal].toUpperCase()}</span>`;
     this.$('.res-best').innerHTML = isNewBest
-      ? `<span class="newbest">ΝΕΟ ΡΕΚΟΡ${diffMs !== undefined ? ` <span class="faster">${formatDiff(diffMs)}</span>` : ''}</span>`
-      : `Ρεκόρ ${formatTime(bestMs ?? 0)} <span class="slower">${formatDiff(diffMs ?? 0)}</span>`;
+      ? `<span class="stamp">ΝΕΟ ΡΕΚΟΡ!</span>${diffMs !== undefined ? ` <span class="faster">${formatDiff(diffMs)}</span>` : ''}`
+      : `ΡΕΚΟΡ ${formatTime(bestMs ?? 0)} <span class="slower">${formatDiff(diffMs ?? 0)}</span>`;
+    const next = (['author', 'gold', 'silver', 'bronze'] as const).filter((k) => timeMs > medals[k]).shift();
+    this.$('.res-next').textContent = next
+      ? `Επόμενο: ${MEDAL_LABEL[next]} στο ${formatTime(medals[next])}`
+      : 'Πήρες τα πάντα. Θρύλος της γειτονιάς.';
+    r.classList.toggle('party', isNewBest);
     setTimeout(() => r.classList.add('show'), 900);
   }
 
   update(dt: number): void {
     const g = this.game;
     const car = g.sim.car;
-    this.$('.timer').textContent = formatTime(g.raceTimeMs);
-    this.$('.speed b').textContent = String(Math.round(speedOf(car) * 3.6));
-    this.$<HTMLElement>('.boost-fill').style.width = `${car.boost}%`;
+    const t = formatTime(g.raceTimeMs);
+    if (t !== this.lastTime) {
+      this.lastTime = t;
+      this.$('.timer').innerHTML = `${t.slice(0, -4)}<small>${t.slice(-4)}</small>`;
+    }
+    const kmh = Math.round(speedOf(car) * 3.6);
+    if (kmh !== this.lastSpeed) {
+      this.lastSpeed = kmh;
+      this.$('.speed b').textContent = String(kmh);
+    }
+    this.$<HTMLElement>('.boost-fill').style.transform = `scaleX(${car.boost / 100})`;
     this.$('.boost').classList.toggle('active', car.boosting);
     this.$('.boost').classList.toggle('turbo', car.turboTime > 0);
+    const dl = this.$('.drift-live');
     if (car.drifting) {
-      this.$('.drift-live').textContent = `DRIFT ${Math.round(car.driftScore)}`;
-      this.$('.drift-live').classList.add('show');
-    } else this.$('.drift-live').classList.remove('show');
+      dl.textContent = `DRIFT ${Math.round(car.driftScore)}`;
+      dl.classList.add('show');
+    } else dl.classList.remove('show');
 
     if (this.splitTimer > 0 && (this.splitTimer -= dt) <= 0) this.$('.split').classList.remove('show');
     if (this.centerTimer > 0 && (this.centerTimer -= dt) <= 0) this.$('.center-msg').classList.remove('show');
@@ -147,55 +186,72 @@ export class Hud {
   }
 }
 
-/** North-up minimap: static layer drawn once, car/ghost dots drawn per frame. */
+/** North-up minimap: static layer drawn once, car/ghost/gates drawn per frame. */
 class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly base: HTMLCanvasElement;
   private readonly scale: number;
+  private readonly size = 150;
+  private readonly cx: number;
+  private readonly cz: number;
 
   constructor(
     canvas: HTMLCanvasElement,
     private readonly game: Game,
   ) {
-    const size = 150;
+    const size = this.size;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = canvas.height = size * dpr;
     this.ctx = canvas.getContext('2d')!;
     this.ctx.scale(dpr, dpr);
-    const b = game.world.data.bounds;
-    this.scale = (size - 16) / Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
+    const d = game.world.data;
+    // Fit the route (not the whole map) so the useful part is big.
+    const xs = d.route.map((p) => p.x);
+    const zs = d.route.map((p) => p.z);
+    this.cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    this.cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+    this.scale = (size - 30) / Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs), 100);
+
     this.base = document.createElement('canvas');
     this.base.width = this.base.height = size * dpr;
     const c = this.base.getContext('2d')!;
     c.scale(dpr, dpr);
-    const d = game.world.data;
-    c.fillStyle = 'rgba(10,14,22,0.55)';
+    c.save();
     c.beginPath();
-    c.roundRect(0, 0, size, size, 12);
+    c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(12,11,16,0.72)';
     c.fill();
-    c.strokeStyle = 'rgba(255,255,255,0.22)';
+    c.clip();
+    c.strokeStyle = 'rgba(255,255,255,0.14)';
+    c.lineCap = 'round';
     for (const r of d.roads) {
       c.lineWidth = Math.max(1.5, r.width * this.scale);
       c.beginPath();
       r.points.forEach((p, i) => (i ? c.lineTo(...this.map(p.x, p.z)) : c.moveTo(...this.map(p.x, p.z))));
       c.stroke();
     }
-    c.strokeStyle = 'rgba(255,140,40,0.9)';
-    c.lineWidth = 2.5;
+    c.strokeStyle = '#d4ff00';
+    c.lineWidth = 3;
+    c.lineJoin = 'round';
     c.beginPath();
     d.route.forEach((p, i) => (i ? c.lineTo(...this.map(p.x, p.z)) : c.moveTo(...this.map(p.x, p.z))));
     c.stroke();
+    c.restore();
+    c.strokeStyle = '#d4ff00';
+    c.lineWidth = 2;
+    c.beginPath();
+    c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+    c.stroke();
   }
 
-  /** World → minimap. World +X points left on screen when looking down +Z, so mirror X. */
+  /** World → minimap. x = east (right), z = south (down): north-up, never mirrored. */
   private map(x: number, z: number): [number, number] {
-    const b = this.game.world.data.bounds;
-    return [8 + (b.maxX - x) * this.scale, 8 + (b.maxZ - z) * this.scale];
+    return [this.size / 2 + (x - this.cx) * this.scale, this.size / 2 + (z - this.cz) * this.scale];
   }
 
   draw(): void {
     const c = this.ctx;
-    const size = 150;
+    const size = this.size;
     c.clearRect(0, 0, size, size);
     c.drawImage(this.base, 0, 0, size, size);
     const g = this.game;
@@ -203,14 +259,14 @@ class Minimap {
     gates.forEach((gate, i) => {
       if (i < g.sim.nextGate) return;
       const [x, y] = this.map((gate.a.x + gate.b.x) / 2, (gate.a.z + gate.b.z) / 2);
-      c.fillStyle = i === gates.length - 1 ? '#fff' : i === g.sim.nextGate ? '#29d3ff' : 'rgba(41,211,255,0.45)';
+      c.fillStyle = i === gates.length - 1 ? '#fff' : i === g.sim.nextGate ? '#20e0ff' : 'rgba(32,224,255,0.45)';
       c.beginPath();
-      c.arc(x, y, i === g.sim.nextGate ? 4 : 2.5, 0, Math.PI * 2);
+      c.arc(x, y, i === g.sim.nextGate ? 4.5 : 2.5, 0, Math.PI * 2);
       c.fill();
     });
     if (g.ghost && g.phase !== 'menu') {
       const [x, y] = this.map(g.ghost.car.pos.x, g.ghost.car.pos.z);
-      c.fillStyle = 'rgba(200,235,255,0.8)';
+      c.fillStyle = 'rgba(220,240,255,0.85)';
       c.beginPath();
       c.arc(x, y, 3, 0, Math.PI * 2);
       c.fill();
@@ -219,14 +275,15 @@ class Minimap {
     const [x, y] = this.map(car.pos.x, car.pos.z);
     c.save();
     c.translate(x, y);
-    c.rotate(-car.yaw);
-    c.fillStyle = '#ff5a1f';
+    // Forward is (sin yaw, cos yaw) in screen space too; the arrow is drawn pointing up.
+    c.rotate(Math.PI - car.yaw);
+    c.fillStyle = '#ff4b1f';
     c.strokeStyle = '#fff';
-    c.lineWidth = 1.2;
+    c.lineWidth = 1.5;
     c.beginPath();
-    c.moveTo(0, -6);
-    c.lineTo(4.5, 5);
-    c.lineTo(-4.5, 5);
+    c.moveTo(0, -7);
+    c.lineTo(5, 6);
+    c.lineTo(-5, 6);
     c.closePath();
     c.fill();
     c.stroke();
@@ -234,9 +291,20 @@ class Minimap {
   }
 }
 
-const TEMPLATE = `
+function template(a: HudActions): string {
+  const ticker = [...SLOGANS, ...SLOGANS].map((s) => `<span>${s}</span><i>✦</i>`).join('');
+  const tracks =
+    a.tracks.length > 1
+      ? `<div class="tracks">${a.tracks
+          .map((t) => `<button class="track-chip${t.active ? ' on' : ''}" data-id="${t.id}">${t.label}</button>`)
+          .join('')}</div>`
+      : '';
+  const help = a.touch
+    ? `<span><b>◀ ▶</b> τιμόνι</span><span><b>ΓΚΑΖΙ</b> · <b>ΦΡΕΝΟ</b></span><span><b>DRIFT BOOST JUMP</b> κρατάνε γκάζι</span><span><b>JUMP ×2</b> + τιμόνι = flip</span>`
+    : `<span><b>W S</b> γκάζι · φρένο</span><span><b>A D</b> τιμόνι</span><span><b>SHIFT</b> drift</span><span><b>B</b> boost</span><span><b>SPACE</b> άλμα · ×2 flip</span><span><b>ENTER</b> checkpoint</span><span><b>R</b> restart</span>`;
+  return `
   <div class="hud-top">
-    <div class="cp">CP 0/5</div>
+    <div class="cp">CP <b>0/5</b></div>
     <div class="split"></div>
     <div class="top-right">
       <canvas class="minimap"></canvas>
@@ -250,42 +318,49 @@ const TEMPLATE = `
   <div class="center-msg"></div>
   <div class="drift-live"></div>
   <div class="hud-bottom">
-    <div class="timer">0:00.000</div>
-    <div class="speed"><b>0</b> km/h</div>
-    <div class="boost"><div class="boost-fill"></div><span>BOOST</span></div>
+    <div class="timer">0:00<small>.000</small></div>
+    <div class="dash">
+      <div class="speed"><b>0</b><span>KM/H</span></div>
+      <div class="boost"><div class="boost-fill"></div><span>BOOST</span></div>
+    </div>
   </div>
 
   <div class="overlay menu">
-    <div class="panel">
-      <div class="logo">ΓΕΙΤΟΝΙΑ <span>DRIFT</span></div>
-      <div class="track-name"></div>
-      <div class="track-sub"></div>
-      <div class="menu-best"></div>
-      <button class="btn btn-play">ΠΑΙΞΕ</button>
+    <div class="tape tape-top"><div class="tape-run">${ticker}</div></div>
+    <div class="menu-body">
+      <div class="sticker s1">NEW · 100% ΑΘΗΝΑ</div>
+      <h1 class="logo"><span class="l1">ΓΕΙΤΟΝΙΑ</span><span class="l2">DRIFT</span></h1>
+      <p class="tagline">Το στενό σου. Η πίστα σου. <em>Το ρεκόρ σου.</em></p>
+      <div class="track-line"><span class="track-name"></span><span class="track-sub"></span></div>
+      ${tracks}
+      <div class="cta">
+        <button class="btn-play">ΠΑΙΞΕ <span>▶</span></button>
+        <div class="menu-best"></div>
+      </div>
       <div class="medal-table"></div>
-      <div class="help help-keys">
-        <b>W/↑</b> γκάζι · <b>S/↓</b> φρένο · <b>A D</b> τιμόνι · <b>Shift</b> drift · <b>Space</b> άλμα (×2 + κατεύθυνση = flip) · <b>B</b> boost · <b>I K</b> pitch στον αέρα · <b>Enter</b> checkpoint · <b>R</b> restart
-      </div>
-      <div class="help help-touch">
-        Αριστερά: τιμόνι (σύρε) · Δεξιά: άλμα, boost, drift, φρένο · Το γκάζι είναι αυτόματο · Γύρνα το κινητό οριζόντια
-      </div>
+      <div class="help">${help}</div>
       <div class="settings">
-        <button class="btn small btn-sound"></button>
-        <button class="btn small btn-quality"></button>
+        <button class="chip btn-sound">${a.soundOn ? 'ΗΧΟΣ ON' : 'ΗΧΟΣ OFF'}</button>
+        <button class="chip btn-quality">ΓΡΑΦΙΚΑ ${a.quality === 'high' ? 'MAX' : 'LITE'}</button>
       </div>
     </div>
+    <div class="dare"><span>AUTHOR TIME</span><b>0:00.000</b><span>ΜΠΟΡΕΙΣ;</span></div>
+    <div class="tape tape-bottom"><div class="tape-run rev">${ticker}</div></div>
   </div>
 
   <div class="overlay results">
-    <div class="panel">
+    <div class="res-card">
       <div class="res-label">ΤΕΡΜΑΤΙΣΜΟΣ</div>
       <div class="res-time"></div>
-      <div class="res-medal"></div>
       <div class="res-best"></div>
+      <div class="res-next"></div>
       <div class="row">
-        <button class="btn btn-again">ΞΑΝΑ</button>
-        <button class="btn ghost btn-menu">ΜΕΝΟΥ</button>
+        <button class="btn-again">ΞΑΝΑ <span>↺</span></button>
+        <button class="btn-menu">ΜΕΝΟΥ</button>
       </div>
     </div>
+    <div class="res-medal"></div>
+    <div class="confetti">${Array.from({ length: 28 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</div>
   </div>
 `;
+}

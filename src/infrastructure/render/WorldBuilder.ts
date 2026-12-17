@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createRng, forwardOf, rightOf, type Vec2 } from '../../domain/math/vec';
-import type { Building, Gate, Ramp, TrackData } from '../../domain/track/TrackData';
+import type { Barrier, Building, Gate, Ramp, TrackData } from '../../domain/track/TrackData';
 import { rampHeightAt, type TrackWorld } from '../../domain/track/TrackWorld';
-import { asphaltTexture, boostPadTexture, checkerTexture, facadeTexture, rampTexture, sidewalkTexture } from './textures';
+import { asphaltTexture, barrierTexture, boostPadTexture, checkerTexture, facadeTexture, rampTexture, sidewalkTexture } from './textures';
 
 /** Facade tints: whites, creams, ochres, pastel; index 6 = kiosk. */
 const FACADE_COLORS = [0xffffff, 0xf3e6cc, 0xe8d3a8, 0xd9d6cf, 0xf1e2a0, 0xe9c4b0, 0x2f6fa8];
@@ -32,6 +33,7 @@ export function buildWorld(data: TrackData, world: TrackWorld, shadows: boolean)
   root.add(buildRoofDetails(data.buildings));
   root.add(buildTrees(data.trees, shadows));
   for (const r of data.ramps) root.add(buildRamp(r, shadows));
+  if (data.barriers.length) root.add(buildBarriers(data.barriers, shadows));
   const padTexture = boostPadTexture();
   root.add(buildPads(data, world, padTexture));
   const gates = data.gates.map((g, i) => buildGate(g, i === data.gates.length - 1, root));
@@ -340,6 +342,33 @@ function buildHills(data: TrackData): THREE.Group {
   return g;
 }
 
+// ------------------------------------------------------------------ barriers
+
+/** Track limits as one merged mesh of striped racing barriers. */
+function buildBarriers(barriers: Barrier[], shadows: boolean): THREE.Mesh {
+  const H = 1.05;
+  const W = 0.7;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const b of barriers) {
+    const dx = b.b.x - b.a.x;
+    const dz = b.b.z - b.a.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.05) continue;
+    const g = new THREE.BoxGeometry(len + W, H, W);
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (len / 2.2));
+    g.rotateY(-Math.atan2(dz, dx));
+    g.translate((b.a.x + b.b.x) / 2, H / 2, (b.a.z + b.b.z) / 2);
+    parts.push(g);
+  }
+  const mesh = new THREE.Mesh(
+    mergeGeometries(parts),
+    new THREE.MeshStandardMaterial({ map: barrierTexture(), roughness: 0.6, emissive: 0x330000, emissiveIntensity: 0.4 }),
+  );
+  mesh.castShadow = mesh.receiveShadow = shadows;
+  return mesh;
+}
+
 // ------------------------------------------------------------------ ramps, pads, gates
 
 function buildRamp(r: Ramp, shadows: boolean): THREE.Mesh {
@@ -414,7 +443,7 @@ function buildPads(data: TrackData, world: TrackWorld, tex: THREE.Texture): THRE
     const geo = new THREE.PlaneGeometry(p.width, p.length);
     geo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(p.center.x, world.groundHeight(p.center.x, p.center.z) + 0.09, p.center.z);
+    mesh.position.set(p.center.x, world.groundHeight(p.center.x, p.center.z, false) + 0.09, p.center.z);
     mesh.rotation.y = p.heading;
     g.add(mesh);
   }

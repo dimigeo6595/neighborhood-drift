@@ -38,7 +38,7 @@ export class CarPhysics {
     s.prevJump = input.jump;
 
     if (s.grounded) this.groundControl(s, input, world, dt);
-    else this.airControl(s, input, dt);
+    else this.airControl(s, input, world, dt);
 
     if (jumpPressed) this.jump(s, input);
     this.applyBoost(s, input, dt);
@@ -166,7 +166,7 @@ export class CarPhysics {
 
   // ---------------------------------------------------------------- air
 
-  private airControl(s: CarState, input: CarInput, dt: number): void {
+  private airControl(s: CarState, input: CarInput, world: TrackWorld, dt: number): void {
     const c = this.cfg;
     s.airTime += dt;
     s.slip = 0;
@@ -180,9 +180,19 @@ export class CarPhysics {
     s.yaw = wrapAngle(s.yaw + s.yawRate * dt);
     s.pitch -= input.pitch * c.airPitchRate * dt;
 
-    // Gentle Trackmania-style stabilization when the player is not doing tricks.
-    if (Math.abs(input.pitch) < 0.1) s.pitch = approach(s.pitch, 0, 1.1, dt);
-    if (!input.drift) s.roll = approach(s.roll, 0, 1.4, dt);
+    // Trackmania-style stabilization: without trick input the car levels itself.
+    if (Math.abs(input.pitch) < 0.1) s.pitch = approach(s.pitch, 0, c.airLevelRate, dt);
+    if (!input.drift) s.roll = approach(s.roll, 0, c.airLevelRate * 1.3, dt);
+
+    // Landing assist: when coming down close to the ground, line the wheels up with it,
+    // so a normal jump always lands clean. Deliberate tricks still win (input overrides).
+    const height = s.pos.y - world.groundHeight(s.pos.x, s.pos.z, false);
+    if (s.vel.y < 0 && height < c.landingAssistHeight && s.flipTime <= 0) {
+      const tilt = this.groundTilt(world, s.pos.x, s.pos.z, s.yaw);
+      const strength = Math.abs(input.pitch) > 0.1 || input.drift ? 2 : 9;
+      s.pitch = wrapAngle(s.pitch + wrapAngle(tilt.pitch - s.pitch) * (1 - Math.exp(-strength * dt)));
+      s.roll = wrapAngle(s.roll + wrapAngle(tilt.roll - s.roll) * (1 - Math.exp(-strength * dt)));
+    }
     s.pitch = wrapAngle(s.pitch);
     s.roll = wrapAngle(s.roll);
     s.vel.x -= s.vel.x * c.airDrag * dt;
@@ -262,7 +272,8 @@ export class CarPhysics {
     this.depenetrate(s, world);
     const nx = s.pos.x + s.vel.x * dt;
     const nz = s.pos.z + s.vel.z * dt;
-    if (!this.isBlocked(s, world, nx, nz)) {
+    const from = { x: s.pos.x, z: s.pos.z };
+    if (!this.isBlocked(s, world, nx, nz) && !world.crossesBarrier(from, { x: nx, z: nz })) {
       s.pos.x = nx;
       s.pos.z = nz;
       return;
@@ -283,7 +294,7 @@ export class CarPhysics {
     }
     const sx = s.pos.x + s.vel.x * dt;
     const sz = s.pos.z + s.vel.z * dt;
-    if (!this.isBlocked(s, world, sx, sz)) {
+    if (!this.isBlocked(s, world, sx, sz) && !world.crossesBarrier(from, { x: sx, z: sz })) {
       s.pos.x = sx;
       s.pos.z = sz;
     } else if (!this.isBlocked(s, world, s.pos.x + n.x * 0.06, s.pos.z + n.z * 0.06)) {
@@ -375,8 +386,8 @@ export class CarPhysics {
     s.vel.y = 0;
     s.grounded = true;
     const tilt = this.groundTilt(world, s.pos.x, s.pos.z, s.yaw);
+    // Flips are mostly cosmetic: landing mid-flip is fine if the body is upright.
     const clean =
-      s.flipTime <= 0.08 &&
       Math.abs(wrapAngle(s.pitch - tilt.pitch)) < c.badLandingAngle &&
       Math.abs(wrapAngle(s.roll - tilt.roll)) < c.badLandingAngle;
     if (!clean) {

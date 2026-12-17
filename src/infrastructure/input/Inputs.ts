@@ -1,6 +1,7 @@
 import type { InputSource } from '../../application/Game';
 import type { RaceCommand } from '../../domain/race/RaceSimulation';
 import { clamp } from '../../domain/math/vec';
+import { SteeringFilter } from './SteeringFilter';
 
 const empty = (): RaceCommand => ({
   throttle: 0,
@@ -20,6 +21,7 @@ const empty = (): RaceCommand => ({
  */
 export class KeyboardInput implements InputSource {
   private readonly down = new Set<string>();
+  private readonly steering = new SteeringFilter();
   private restart = false;
 
   constructor(target: Window) {
@@ -43,7 +45,7 @@ export class KeyboardInput implements InputSource {
     const right = this.any('KeyD', 'ArrowRight');
     return {
       throttle: (up ? 1 : 0) - (back ? 1 : 0),
-      steer: (right ? 1 : 0) - (left ? 1 : 0),
+      steer: this.steering.update((right ? 1 : 0) - (left ? 1 : 0)),
       // Holding gas in the air must NOT tip the nose down (Trackmania habit),
       // so W/S only give a pitch direction together with Space (for flips).
       pitch: this.any('Space') ? (up ? 1 : 0) - (back ? 1 : 0) : (this.any('KeyI') ? 1 : 0) - (this.any('KeyK') ? 1 : 0),

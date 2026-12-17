@@ -69,7 +69,7 @@ export class SceneRenderer {
     this.effects = new CarEffects(world);
     this.scene.add(this.effects.particles.points, this.effects.skids.mesh);
 
-    this.rig = new CameraRig(1, (x, z) => world.groundHeight(x, z));
+    this.rig = new CameraRig(1, (x, z) => world.groundHeight(x, z, false));
 
     game.events.on('car', (e) => this.onCarEvent(e));
     game.events.on('phase', (p) => {

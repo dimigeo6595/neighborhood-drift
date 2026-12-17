@@ -1,0 +1,48 @@
+/**
+ * Converts an OpenStreetMap export (.osm) into a game track (JSON).
+ *
+ *   npm run import-osm -- map.osm --id kypseli --name "Κυψέλη Sprint" \
+ *       [--subtitle "..."] [--length 1300] [--seed 7] \
+ *       [--waypoints "37.99,23.74;37.995,23.741;..."]
+ *
+ * Writes src/data/tracks/<id>.json. Done at build time (not in the browser), so the
+ * game ships only the compact result, and medal times are calibrated once by the bot.
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { parseOsm } from '../src/infrastructure/tracks/osm/OsmParser';
+import { buildTrackFromOsm, type LatLon } from '../src/infrastructure/tracks/osm/OsmTrackBuilder';
+
+const args = process.argv.slice(2);
+const file = args.find((a) => !a.startsWith('--') && !args[args.indexOf(a) - 1]?.startsWith('--'));
+const opt = (name: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+if (!file || !opt('id')) {
+  console.error('usage: import-osm <file.osm> --id <id> --name <name> [--subtitle s] [--length m] [--seed n] [--waypoints "lat,lon;..."]');
+  process.exit(1);
+}
+
+const waypoints: LatLon[] | undefined = opt('waypoints')
+  ?.split(';')
+  .map((p) => p.split(',').map(Number))
+  .map(([lat, lon]) => ({ lat, lon }));
+
+const t0 = Date.now();
+const osm = parseOsm(readFileSync(file, 'utf8'));
+const track = buildTrackFromOsm(osm, {
+  id: opt('id')!,
+  name: opt('name') ?? opt('id')!,
+  subtitle: opt('subtitle') ?? 'Πραγματική γειτονιά · δεδομένα © OpenStreetMap contributors',
+  targetLength: opt('length') ? Number(opt('length')) : undefined,
+  seed: opt('seed') ? Number(opt('seed')) : undefined,
+  waypoints,
+});
+const out = `src/data/tracks/${track.id}.json`;
+writeFileSync(out, JSON.stringify(track));
+const len = track.route.reduce((a, p, i, r) => (i ? a + Math.hypot(p.x - r[i - 1].x, p.z - r[i - 1].z) : 0), 0);
+console.log(
+  `${out}: ${Math.round(len)} m route, ${track.gates.length - 1} checkpoints, ` +
+    `${track.ramps.length} ramps, ${track.boostPads.length} pads, ${track.buildings.length} buildings, ` +
+    `${track.roads.length} roads · author ${track.medals.author} ms · ${Date.now() - t0} ms`,
+);

@@ -36,11 +36,22 @@ export class CameraRig {
 
   update(pose: Pose, car: CarState, dt: number): void {
     if (this.orbit) {
-      // Menu: slow cinematic orbit around the bot car.
-      this.orbitAngle += dt * 0.25;
-      const r = 13;
-      this.camera.position.set(pose.x + Math.sin(this.orbitAngle) * r, pose.y + 4.5, pose.z + Math.cos(this.orbitAngle) * r);
-      this.camera.lookAt(pose.x, pose.y + 1, pose.z);
+      // Menu: a slow cinematic swing around the back of the bot car (stays over the road).
+      this.orbitAngle += dt * 0.35;
+      const a = pose.yaw + Math.PI + Math.sin(this.orbitAngle) * 1.1;
+      let r = 11;
+      for (let d = 2; d <= r; d += 0.5) {
+        if (this.heightAt(pose.x + Math.sin(a) * d, pose.z + Math.cos(a) * d) > pose.y + 3) {
+          r = Math.max(4, d - 1);
+          break;
+        }
+      }
+      const tx = pose.x + Math.sin(a) * r;
+      const tz = pose.z + Math.cos(a) * r;
+      this.camera.position.x += (tx - this.camera.position.x) * Math.min(1, dt * 4);
+      this.camera.position.y += (pose.y + 3.6 - this.camera.position.y) * Math.min(1, dt * 4);
+      this.camera.position.z += (tz - this.camera.position.z) * Math.min(1, dt * 4);
+      this.camera.lookAt(pose.x, pose.y + 1.2, pose.z);
       return;
     }
 

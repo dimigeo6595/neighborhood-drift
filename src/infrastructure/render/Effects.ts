@@ -163,7 +163,7 @@ export class CarEffects {
       const x = w === 0 ? 0.92 : -0.92;
       this.tmp.set(x, 0, -1.35).applyMatrix4(root.matrixWorld);
       if (skidding) {
-        this.tmp.y = this.world.groundHeight(this.tmp.x, this.tmp.z) + 0.07;
+        this.tmp.y = this.world.groundHeight(this.tmp.x, this.tmp.z, false) + 0.07;
         this.skids.add(w, this.tmp);
         if (Math.random() < 0.7) {
           this.particles.emit(this.tmp.x, this.tmp.y + 0.3, this.tmp.z, (Math.random() - 0.5) * 2, 1 + Math.random(), (Math.random() - 0.5) * 2, 1.1, 0.9, 0.92, 0.92, 0.92);

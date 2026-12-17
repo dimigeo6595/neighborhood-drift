@@ -21,6 +21,8 @@ export interface TrackData {
   buildings: Building[];
   ramps: Ramp[];
   boostPads: BoostPad[];
+  /** Track limits: solid barriers (Trackmania-style) that keep you on the route. */
+  barriers: Barrier[];
   trees: Vec2[];
   /** Playable area; outside of it there are invisible walls. */
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -38,6 +40,11 @@ export interface Road {
   width: number;
   /** Main roads get lane markings. */
   major: boolean;
+}
+
+export interface Barrier {
+  a: Vec2;
+  b: Vec2;
 }
 
 export interface Building {

@@ -6,15 +6,19 @@
     "test": "vitest run",
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "import-osm": "tsx scripts/import-osm.ts"
   },
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@fontsource-variable/noto-sans-display": "^5.3.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vite": "^8.4.4",
     "vite-plugin-singlefile": "^2.3.4",

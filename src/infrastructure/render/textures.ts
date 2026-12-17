@@ -137,3 +137,25 @@ export function sidewalkTexture(): THREE.CanvasTexture {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+
+/** Red/white chevron stripes for the track barriers. */
+export function barrierTexture(): THREE.CanvasTexture {
+  const t = canvasTexture(128, 64, (g) => {
+    g.fillStyle = '#f4f4f4';
+    g.fillRect(0, 0, 128, 64);
+    g.fillStyle = '#e8202a';
+    for (let x = -64; x < 128; x += 64) {
+      g.beginPath();
+      g.moveTo(x, 64);
+      g.lineTo(x + 32, 64);
+      g.lineTo(x + 64, 0);
+      g.lineTo(x + 32, 0);
+      g.closePath();
+      g.fill();
+    }
+    g.fillStyle = 'rgba(0,0,0,0.25)';
+    g.fillRect(0, 56, 128, 8);
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}

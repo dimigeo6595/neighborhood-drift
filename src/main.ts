@@ -1,3 +1,4 @@
+import './fonts.css';
 import './style.css';
 import { FixedStepLoop } from './application/FixedStepLoop';
 import { Game } from './application/Game';
@@ -5,10 +6,10 @@ import type { TrackSource } from './application/ports';
 import { TrackWorld } from './domain/track/TrackWorld';
 import { AudioEngine } from './infrastructure/audio/AudioEngine';
 import { CompositeInput, GamepadInput, KeyboardInput } from './infrastructure/input/Inputs';
-import { TouchInput, TouchInputGate } from './infrastructure/input/TouchInput';
+import { TouchInput } from './infrastructure/input/TouchInput';
 import { SceneRenderer } from './infrastructure/render/SceneRenderer';
 import { LocalRecordStore } from './infrastructure/storage/LocalRecordStore';
-import { ProceduralNeighborhoodSource } from './infrastructure/tracks/ProceduralNeighborhoodSource';
+import { TRACKS } from './data/tracks';
 import { Hud } from './infrastructure/ui/Hud';
 
 interface Settings {
@@ -49,22 +50,19 @@ async function main(): Promise<void> {
   const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   const settings = loadSettings(isTouch);
 
-  // Swap this line for an OpenStreetMap-based source and the rest of the game is unchanged.
-  const source: TrackSource = new ProceduralNeighborhoodSource();
+  // Pick the track from the URL hash (#track-id), default to the first one.
+  // Every track comes through the same TrackSource port: procedural, OpenStreetMap, JSON...
+  const entry = TRACKS.find((t) => `#${t.id}` === location.hash) ?? TRACKS[0];
+  const source: TrackSource = entry.source;
   const world = new TrackWorld(await source.load());
 
   const touch = new TouchInput(app);
-  const touchGate = new TouchInputGate(touch);
-  touchGate.enabled = isTouch;
   touch.setVisible(isTouch);
   window.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch' && !touchGate.enabled) {
-      touchGate.enabled = true;
-      touch.setVisible(true);
-    }
+    if (e.pointerType === 'touch') touch.setVisible(true);
   });
 
-  const input = new CompositeInput([new KeyboardInput(window), new GamepadInput(), touchGate]);
+  const input = new CompositeInput([new KeyboardInput(window), new GamepadInput(), touch]);
   const game = new Game(world, input, new LocalRecordStore());
 
   const renderer = new SceneRenderer(canvas, world, game, {
@@ -94,6 +92,11 @@ async function main(): Promise<void> {
     toggleQuality: () => {
       settings.quality = settings.quality === 'high' ? 'low' : 'high';
       saveSettings(settings);
+      location.reload();
+    },
+    tracks: TRACKS.map((t) => ({ id: t.id, label: t.label, active: t === entry })),
+    selectTrack: (id) => {
+      location.hash = id;
       location.reload();
     },
     soundOn: !settings.muted,

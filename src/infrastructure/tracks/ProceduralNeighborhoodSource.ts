@@ -1,6 +1,7 @@
 import type { TrackSource } from '../../application/ports';
 import { createRng, forwardOf, rightOf, type Vec2 } from '../../domain/math/vec';
 import type { BoostPad, Building, Gate, Ramp, Road, TrackData } from '../../domain/track/TrackData';
+import { buildCorridor } from '../../domain/track/Corridor';
 
 /**
  * Generates an Athens-like neighbourhood: a slightly irregular street grid,
@@ -34,6 +35,7 @@ const ROUTE: ReadonlyArray<readonly [number, number]> = [
   [3, 5],
   [6, 5],
   [6, 2],
+  [6, 1], // run-off after the finish line
 ];
 
 /** Special blocks, addressed by the street indices at their south-west corner. */
@@ -142,15 +144,6 @@ export function generateNeighborhood(seed: number): TrackData {
     ramp(2, 0.62, 'bump', 1.3, 11, 10),
     ramp(4, 0.3, 'kicker', 3.2, 17, 9),
     ramp(5, 0.38, 'bump', 1.6, 12, 10),
-    // Freestyle kicker in the square, for fun.
-    {
-      kind: 'kicker',
-      center: { x: (xs[3] + xs[4]) / 2, z: (zs[3] + zs[4]) / 2 - 12 },
-      heading: 0,
-      length: 14,
-      width: 7,
-      height: 3,
-    },
   ];
   const boostPads: BoostPad[] = [pad(0, 0.3), pad(3, 0.2), pad(4, 0.62), pad(5, 0.62)];
   const gates: Gate[] = [gate(0, 0.86), gate(1, 0.55), gate(2, 0.88), gate(3, 0.55), gate(4, 0.78), gate(5, 0.9)];
@@ -163,8 +156,12 @@ export function generateNeighborhood(seed: number): TrackData {
     name: 'Γειτονιά Sprint',
     subtitle: 'Προσωρινή γειτονιά · η δική σου έρχεται από OpenStreetMap',
     start: { pos: { x: pts[0].x + f.x * 14, z: pts[0].z + f.z * 14 }, heading: startHeading },
-    route: [...pts.slice(0, -1), along(5, 0.95)],
+    route: pts,
     gates,
+    barriers: buildCorridor(
+      pts,
+      pts.slice(0, -1).map((_, k) => width(k) / 2 + SIDEWALK),
+    ),
     roads,
     buildings,
     ramps,
