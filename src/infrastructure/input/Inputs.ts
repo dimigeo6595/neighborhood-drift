@@ -67,7 +67,13 @@ export class GamepadInput implements InputSource {
   private restart = false;
 
   read(): RaceCommand {
-    const pad = navigator.getGamepads?.().find((p) => p && p.mapping === 'standard');
+    let pad: Gamepad | null | undefined;
+    try {
+      // May be blocked by the host page's permissions policy.
+      pad = navigator.getGamepads?.().find((p) => p && p.mapping === 'standard');
+    } catch {
+      return empty();
+    }
     if (!pad) return empty();
     const b = (i: number) => pad.buttons[i]?.pressed ?? false;
     const v = (i: number) => pad.buttons[i]?.value ?? 0;
