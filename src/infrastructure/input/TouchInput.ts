@@ -90,11 +90,12 @@ export class TouchInput implements InputSource {
       dy *= R / len;
     }
     // Small dead zone, then a slightly progressive curve for fine steering.
-    const shape = (v: number) => {
-      const a = Math.max(0, Math.abs(v) - 0.08) / 0.92;
+    const shape = (v: number, dead: number) => {
+      const a = Math.max(0, Math.abs(v) - dead) / (1 - dead);
       return Math.sign(v) * Math.pow(a, 1.3);
     };
-    this.stick = { x: shape(dx / R), y: shape(-dy / R) };
+    // Big vertical dead zone: steering should never pitch the car by accident.
+    this.stick = { x: shape(dx / R, 0.08), y: shape(-dy / R, 0.4) };
     this.knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
 

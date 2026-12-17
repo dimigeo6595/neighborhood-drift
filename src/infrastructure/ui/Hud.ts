@@ -264,7 +264,7 @@ const TEMPLATE = `
       <button class="btn btn-play">ΠΑΙΞΕ</button>
       <div class="medal-table"></div>
       <div class="help help-keys">
-        <b>W/↑</b> γκάζι · <b>S/↓</b> φρένο · <b>A D</b> τιμόνι · <b>Shift</b> drift · <b>Space</b> άλμα (×2 = flip) · <b>B</b> boost · <b>Enter</b> checkpoint · <b>R</b> restart
+        <b>W/↑</b> γκάζι · <b>S/↓</b> φρένο · <b>A D</b> τιμόνι · <b>Shift</b> drift · <b>Space</b> άλμα (×2 + κατεύθυνση = flip) · <b>B</b> boost · <b>I K</b> pitch στον αέρα · <b>Enter</b> checkpoint · <b>R</b> restart
       </div>
       <div class="help help-touch">
         Αριστερά: τιμόνι (σύρε) · Δεξιά: άλμα, boost, drift, φρένο · Το γκάζι είναι αυτόματο · Γύρνα το κινητό οριζόντια

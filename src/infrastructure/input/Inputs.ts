@@ -14,8 +14,8 @@ const empty = (): RaceCommand => ({
 
 /**
  * Keyboard adapter.
- * W/↑ gas (and nose-down in the air), S/↓ brake/reverse, A/D ←/→ steer,
- * Space jump, Shift drift (air roll in the air), B/E/K boost,
+ * W/↑ gas, S/↓ brake/reverse, A/D ←/→ steer, I/K air pitch,
+ * Space jump (W/S + Space in the air = front/back flip), Shift drift (air roll in the air), B/E boost,
  * Enter respawn at checkpoint, R/Backspace restart.
  */
 export class KeyboardInput implements InputSource {
@@ -44,9 +44,11 @@ export class KeyboardInput implements InputSource {
     return {
       throttle: (up ? 1 : 0) - (back ? 1 : 0),
       steer: (right ? 1 : 0) - (left ? 1 : 0),
-      pitch: (up ? 1 : 0) - (back ? 1 : 0),
+      // Holding gas in the air must NOT tip the nose down (Trackmania habit),
+      // so W/S only give a pitch direction together with Space (for flips).
+      pitch: this.any('Space') ? (up ? 1 : 0) - (back ? 1 : 0) : (this.any('KeyI') ? 1 : 0) - (this.any('KeyK') ? 1 : 0),
       drift: this.any('ShiftLeft', 'ShiftRight'),
-      boost: this.any('KeyB', 'KeyE', 'KeyK'),
+      boost: this.any('KeyB', 'KeyE'),
       jump: this.any('Space'),
       respawn: this.any('Enter', 'NumpadEnter'),
     };
