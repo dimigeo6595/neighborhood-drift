@@ -6,3 +6,5 @@ dist/
 # Real-world tracks reveal a real location: keep them out of the public repo unless intended.
 src/data/tracks/*.json
 *.osm
+# Published on purpose (owner's choice): the default real-world track.
+!src/data/tracks/plateia-makrygianni.json

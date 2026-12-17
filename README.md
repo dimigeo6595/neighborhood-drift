@@ -4,7 +4,7 @@ Arcade racing in a city neighborhood: **Trackmania** time attack (checkpoints, g
 
 Built with **TypeScript + Three.js**. No game engine and no physics engine. The whole game builds into one self-contained HTML file and plays on phones (touch), desktop (keyboard) and gamepads.
 
-> Status: playable on a procedurally generated Athens-style neighborhood. The OpenStreetMap importer is in place; the next step is a real neighborhood track.
+> Status: playable. The default track, **Πλατεία Μακρυγιάννη**, is a real neighborhood imported from OpenStreetMap: it starts inside the square, cuts across it, and loops through Αριστοφάνους, Ομήρου, Αισχύλου, Πλούτωνος, Φίλωνος and Πεντέλης. A procedural demo neighborhood is also included.
 
 ## Controls
 
@@ -40,7 +40,16 @@ npm run import-osm -- map.osm --id my-hood --name "My Hood Sprint" --length 1300
 npm run import-osm -- map.osm --id my-hood --name "My Hood" --waypoints "37.99,23.74;37.995,23.741;37.996,23.735"
 ```
 
-3. Register `src/data/tracks/my-hood.json` in `src/data/tracks/index.ts`.
+3. Every JSON in `src/data/tracks/` is picked up automatically (they are git-ignored by default, since a real map shows a real place).
+
+The bundled track was generated with:
+
+```bash
+npm run import-osm -- map.osm --id plateia-makrygianni --name "Πλατεία Μακρυγιάννη" \
+  --via 360600637,270935200,251119575,251119573,270935201,251120300,251120302,360600637
+```
+
+Squares (`place=square`) become paved, drivable ground with a straight "virtual street" across them, so a route can cut through the middle. A route that returns to its start stops short of it, so the finish never overlaps the start.
 
 The importer keeps real street widths (from `width` / `lanes` / road class), real building footprints and heights (`height` / `building:levels`, with an Athens-typical default), routes through the street graph, builds the barrier corridor, and places checkpoints, kickers, bumps and turbo pads on the straights. Medal times are calibrated by the reference bot. Map data © OpenStreetMap contributors (ODbL).
 
@@ -109,7 +118,8 @@ If you come from ASP.NET Core or Spring Boot, the mapping is roughly:
 
 - [x] OpenStreetMap importer (roads with real widths, building footprints/heights, auto route)
 - [x] Track limits (Trackmania-style barrier corridor)
-- [ ] Real neighborhood track
+- [x] Real neighborhood track (Πλατεία Μακρυγιάννη)
+- [ ] Bigger map export → longer route
 - [ ] Track editor (place kickers, pads and gates on the real map)
 - [ ] More car tuning presets, surfaces (dirt, ice)
 - [ ] Replays / spectator camera
