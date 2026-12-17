@@ -115,6 +115,20 @@ describe('CarPhysics', () => {
     expect(clean).toBe(true);
   });
 
+  it('never gets pinned: gas + steer against a wall slides the car off it', () => {
+    const world = arena({ barriers: [{ a: { x: -200, z: 60 }, b: { x: 200, z: 60 } }] });
+    // Hit the wall head-on at full gas, then keep gas and steer left (+X when heading +Z).
+    const { car } = run(world, 9, (t) => input({ throttle: 1, steer: t > 3 ? -1 : 0 }));
+    expect(car.pos.z).toBeLessThan(60);
+    expect(Math.abs(car.pos.x)).toBeGreaterThan(20);
+    expect(speedOf(car)).toBeGreaterThan(8);
+  });
+
+  it('can turn from standstill with gas pressed', () => {
+    const { car } = run(arena(), 1, input({ throttle: 1, steer: 1 }));
+    expect(Math.abs(car.yaw)).toBeGreaterThan(0.3);
+  });
+
   it('barriers stop the car, even at top speed (no tunnelling)', () => {
     const world = arena({ barriers: [{ a: { x: -30, z: 200 }, b: { x: 30, z: 200 } }] });
     const { car } = run(world, 8, input({ throttle: 1, boost: true }));

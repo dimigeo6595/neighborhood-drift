@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { createRng, forwardOf, rightOf, type Vec2 } from '../../domain/math/vec';
+import { createRng, forwardOf, rightOf, wrapAngle, type Vec2 } from '../../domain/math/vec';
 import type { Barrier, Building, Gate, Ramp, TrackData } from '../../domain/track/TrackData';
 import { rampHeightAt, type TrackWorld } from '../../domain/track/TrackWorld';
-import { asphaltTexture, barrierTexture, boostPadTexture, checkerTexture, facadeTexture, rampTexture, sidewalkTexture } from './textures';
+import { asphaltTexture, barrierTexture, boostPadTexture, checkerTexture, chevronTexture, facadeTexture, rampTexture, sidewalkTexture } from './textures';
 
 /** Facade tints: whites, creams, ochres, pastel; index 6 = kiosk. */
 const FACADE_COLORS = [0xffffff, 0xf3e6cc, 0xe8d3a8, 0xd9d6cf, 0xf1e2a0, 0xe9c4b0, 0x2f6fa8];
@@ -34,7 +34,10 @@ export function buildWorld(data: TrackData, world: TrackWorld, shadows: boolean)
   root.add(buildRoofDetails(data.buildings));
   root.add(buildTrees(data.trees, shadows));
   for (const r of data.ramps) root.add(buildRamp(r, shadows));
-  if (data.barriers.length) root.add(buildBarriers(data.barriers, shadows));
+  if (data.barriers.length) {
+    root.add(buildBarriers(data.barriers, shadows));
+    root.add(buildCornerSigns(data));
+  }
   const padTexture = boostPadTexture();
   root.add(buildPads(data, world, padTexture));
   const gates = data.gates.map((g, i) => buildGate(g, i === data.gates.length - 1, root));
@@ -393,6 +396,59 @@ function buildBarriers(barriers: Barrier[], shadows: boolean): THREE.Mesh {
   );
   mesh.castShadow = mesh.receiveShadow = shadows;
   return mesh;
+}
+
+/**
+ * Chevron boards on the outside of every real corner, facing the incoming car:
+ * you see which way the road goes before you get there.
+ */
+function buildCornerSigns(data: TrackData): THREE.Group {
+  const g = new THREE.Group();
+  const left = chevronTexture();
+  const right = chevronTexture();
+  right.repeat.x = -1;
+  right.offset.x = 1;
+  const mats = {
+    left: new THREE.MeshBasicMaterial({ map: left, side: THREE.DoubleSide }),
+    right: new THREE.MeshBasicMaterial({ map: right, side: THREE.DoubleSide }),
+  };
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
+  const r = data.route;
+  for (let i = 1; i < r.length - 1; i++) {
+    const h1 = Math.atan2(r[i].x - r[i - 1].x, r[i].z - r[i - 1].z);
+    const h2 = Math.atan2(r[i + 1].x - r[i].x, r[i + 1].z - r[i].z);
+    const turn = wrapAngle(h2 - h1);
+    if (Math.abs(turn) < 0.5) continue;
+    const f = forwardOf(h1);
+    const d = rayToBarrier(r[i], f, data.barriers, 25);
+    if (d === undefined) continue;
+    const pos = { x: r[i].x + f.x * (d - 0.9), z: r[i].z + f.z * (d - 0.9) };
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.5), turn > 0 ? mats.left : mats.right);
+    board.position.set(pos.x, 2.1, pos.z);
+    board.rotation.y = h1 + Math.PI;
+    g.add(board);
+    const rt = rightOf(h1);
+    for (const s of [-2.4, 2.4]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.1, 0.15), postMat);
+      post.position.set(pos.x + rt.x * s, 1.05, pos.z + rt.z * s);
+      g.add(post);
+    }
+  }
+  return g;
+}
+
+function rayToBarrier(o: Vec2, dir: Vec2, barriers: Barrier[], max: number): number | undefined {
+  let best: number | undefined;
+  for (const b of barriers) {
+    const sx = b.b.x - b.a.x;
+    const sz = b.b.z - b.a.z;
+    const den = dir.x * sz - dir.z * sx;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = ((b.a.x - o.x) * sz - (b.a.z - o.z) * sx) / den;
+    const u = ((b.a.x - o.x) * dir.z - (b.a.z - o.z) * dir.x) / den;
+    if (t > 0.5 && t < max && u >= 0 && u <= 1 && (best === undefined || t < best)) best = t;
+  }
+  return best;
 }
 
 // ------------------------------------------------------------------ ramps, pads, gates

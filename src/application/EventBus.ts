@@ -14,6 +14,16 @@ export class EventBus<Events extends Record<string, unknown>> {
   }
 
   emit<K extends keyof Events>(type: K, payload: Events[K]): void {
-    this.handlers.get(type)?.forEach((h) => (h as (p: Events[K]) => void)(payload));
+    this.handlers.get(type)?.forEach((h) => {
+      try {
+        (h as (p: Events[K]) => void)(payload);
+      } catch (err) {
+        // Isolate subscribers: a broken sound effect must not stop the race.
+        this.onError?.(err);
+      }
+    });
   }
+
+  /** Optional sink for subscriber errors (e.g. an on-screen error report). */
+  onError?: (err: unknown) => void;
 }

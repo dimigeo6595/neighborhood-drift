@@ -67,7 +67,7 @@ async function main(): Promise<void> {
 
   const renderer = new SceneRenderer(canvas, world, game, {
     shadows: settings.quality === 'high',
-    pixelRatio: Math.min(window.devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.25),
+    pixelRatio: Math.min(window.devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1),
   });
   const audio = new AudioEngine(game, settings.muted);
 
@@ -118,6 +118,16 @@ async function main(): Promise<void> {
   window.addEventListener('resize', resize);
   resize();
 
+  game.events.onError = reportError;
+
+  // If the phone's GPU drops the WebGL context (memory pressure, app switch), say so
+  // and offer a reload instead of leaving a frozen or blank screen.
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    showFatal('Το κινητό σταμάτησε τα γραφικά (WebGL). Πάτα για να ξαναφορτώσει.');
+  });
+  canvas.addEventListener('webglcontextrestored', () => location.reload());
+
   const loop = new FixedStepLoop(
     () => game.tick(),
     (alpha, dt) => {
@@ -127,12 +137,47 @@ async function main(): Promise<void> {
     },
   );
   const frame = (t: number) => {
-    loop.frame(t);
+    // Schedule first: an error in one frame must never stop the game for good.
     requestAnimationFrame(frame);
+    try {
+      loop.frame(t);
+    } catch (err) {
+      reportError(err);
+    }
   };
   requestAnimationFrame(frame);
   document.getElementById('boot')?.remove();
 }
+
+/** Small on-screen error line: lets a player send a screenshot of what went wrong. */
+let lastError = '';
+function reportError(err: unknown): void {
+  const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  console.error(err);
+  if (msg === lastError) return;
+  lastError = msg;
+  let el = document.getElementById('err');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'err';
+    document.body.appendChild(el);
+  }
+  el.textContent = `⚠ ${msg}`;
+}
+
+function showFatal(text: string): void {
+  let el = document.getElementById('fatal');
+  if (!el) {
+    el = document.createElement('button');
+    el.id = 'fatal';
+    el.addEventListener('click', () => location.reload());
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+}
+
+window.addEventListener('error', (e) => reportError(e.error ?? e.message));
+window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
 
 function tryFullscreenLandscape(isTouch: boolean): void {
   if (!isTouch) return;

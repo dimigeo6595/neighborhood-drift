@@ -62,9 +62,12 @@ export class CarPhysics {
       targetYawRate = -(s.driftDir * 0.95 + input.steer * 0.75) * c.driftYawRate;
     } else {
       const speed = Math.abs(vFwdBefore);
+      // Arcade rule: with gas or brake pressed you can always turn, even from standstill
+      // (e.g. nose against a barrier) — otherwise you'd be stuck.
+      const steerSpeed = Math.max(speed, Math.abs(input.throttle) * 7);
       const speedFactor =
-        clamp(speed / 7, 0, 1) * (1 - c.highSpeedSteerReduction * clamp(speed / c.maxSpeed, 0, 1));
-      const reverse = vFwdBefore < -0.5 ? -1 : 1;
+        clamp(steerSpeed / 7, 0, 1) * (1 - c.highSpeedSteerReduction * clamp(speed / c.maxSpeed, 0, 1));
+      const reverse = vFwdBefore < -0.5 || (Math.abs(vFwdBefore) <= 0.5 && input.throttle < 0) ? -1 : 1;
       targetYawRate = -input.steer * c.maxYawRate * speedFactor * reverse;
     }
     s.yawRate = approach(s.yawRate, targetYawRate, s.drifting ? 7 : 14, dt);
@@ -289,8 +292,23 @@ export class CarPhysics {
       s.vel.x *= c.wallFriction;
       s.vel.z *= c.wallFriction;
       if (-vn > 3) s.events.push({ type: 'wallHit', impact: -vn });
-      // Align heading a bit with the wall so the car slides along it instead of sticking.
       this.endDrift(s);
+      // Turn the car along the wall so it slides off instead of getting pinned.
+      // Head-on, the player's steering decides which way.
+      if (s.grounded) {
+        const f = forwardOf(s.yaw);
+        let tx = -n.z;
+        let tz = n.x;
+        const along = f.x * tx + f.z * tz;
+        const r = rightOf(s.yaw);
+        const steerPick = s.steerAngle * (r.x * tx + r.z * tz);
+        if (along < -0.25 || (Math.abs(along) <= 0.25 && steerPick < 0)) {
+          tx = -tx;
+          tz = -tz;
+        }
+        const target = Math.atan2(tx, tz);
+        s.yaw = wrapAngle(s.yaw + wrapAngle(target - s.yaw) * 0.18);
+      }
     }
     const sx = s.pos.x + s.vel.x * dt;
     const sz = s.pos.z + s.vel.z * dt;

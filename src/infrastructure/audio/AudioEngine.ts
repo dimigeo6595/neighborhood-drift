@@ -15,6 +15,8 @@ export class AudioEngine {
   private skidGain!: GainNode;
   private boostGain!: GainNode;
   private muted: boolean;
+  private noise?: AudioBuffer;
+  private readonly lastShot = new Map<string, number>();
 
   constructor(
     private readonly game: Game,
@@ -73,6 +75,7 @@ export class AudioEngine {
     this.engineOsc2.start();
 
     const noise = this.noiseBuffer();
+    this.noise = noise;
     const skidSrc = ctx.createBufferSource();
     skidSrc.buffer = noise;
     skidSrc.loop = true;
@@ -132,8 +135,16 @@ export class AudioEngine {
     return buf;
   }
 
+  /** Phones choke on hundreds of short-lived audio nodes: one shot per kind per interval. */
+  private allow(kind: string, minGapMs: number): boolean {
+    const now = performance.now();
+    if (now - (this.lastShot.get(kind) ?? -1e9) < minGapMs) return false;
+    this.lastShot.set(kind, now);
+    return true;
+  }
+
   private beep(freq: number, dur: number, type: OscillatorType, vol: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.allow(`beep${freq}`, 40)) return;
     const t = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -147,7 +158,7 @@ export class AudioEngine {
   }
 
   private sweep(from: number, to: number, dur: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.allow('sweep', 150)) return;
     const t = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -162,7 +173,7 @@ export class AudioEngine {
   }
 
   private thump(strength: number): void {
-    if (!this.ctx || strength < 0.15) return;
+    if (!this.ctx || strength < 0.15 || !this.allow('thump', 120)) return;
     const t = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -176,10 +187,11 @@ export class AudioEngine {
   }
 
   private noiseBurst(strength: number): void {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.allow('crash', 180)) return;
     const t = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer();
+    if (!this.noise) return;
+    src.buffer = this.noise;
     const f = this.ctx.createBiquadFilter();
     f.type = 'lowpass';
     f.frequency.value = 900;

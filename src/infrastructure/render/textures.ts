@@ -159,3 +159,25 @@ export function barrierTexture(): THREE.CanvasTexture {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
+
+/** Corner warning board: yellow chevrons pointing left (flip with repeat.x = -1 for right turns). */
+export function chevronTexture(): THREE.CanvasTexture {
+  const t = canvasTexture(256, 64, (g) => {
+    g.fillStyle = '#111';
+    g.fillRect(0, 0, 256, 64);
+    g.fillStyle = '#d4ff00';
+    for (let x = 16; x < 256; x += 60) {
+      g.beginPath();
+      g.moveTo(x, 32);
+      g.lineTo(x + 28, 6);
+      g.lineTo(x + 46, 6);
+      g.lineTo(x + 18, 32);
+      g.lineTo(x + 46, 58);
+      g.lineTo(x + 28, 58);
+      g.closePath();
+      g.fill();
+    }
+  });
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}

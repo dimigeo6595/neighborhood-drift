@@ -37,16 +37,20 @@ export class Particles {
     const mat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { uScale: { value: 400 } },
+      uniforms: { uScale: { value: 400 }, uMax: { value: 96 } },
       vertexShader: `
         attribute float aSize; attribute vec3 aColor; attribute float aAlpha;
         varying vec3 vColor; varying float vAlpha;
-        uniform float uScale;
+        uniform float uScale; uniform float uMax;
         void main() {
-          vColor = aColor; vAlpha = aAlpha;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * uScale / max(-mv.z, 0.1);
-          gl_Position = projectionMatrix * mv;
+          float depth = -mv.z;
+          vColor = aColor;
+          // Particles right in front of the lens would cover the whole screen (huge overdraw
+          // on phone GPUs): fade them out and cap the sprite size.
+          vAlpha = aAlpha * smoothstep(1.2, 3.0, depth);
+          gl_PointSize = min(aSize * uScale / max(depth, 0.5), uMax);
+          gl_Position = vAlpha > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
         }`,
       fragmentShader: `
         varying vec3 vColor; varying float vAlpha;
@@ -61,7 +65,9 @@ export class Particles {
   }
 
   setViewportHeight(h: number): void {
-    (this.points.material as THREE.ShaderMaterial).uniforms.uScale.value = h * 0.32;
+    const u = (this.points.material as THREE.ShaderMaterial).uniforms;
+    u.uScale.value = h * 0.32;
+    u.uMax.value = Math.max(24, h * 0.12);
   }
 
   emit(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, r: number, g: number, b: number): void {
