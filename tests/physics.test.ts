@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { CarPhysics } from '../src/domain/car/CarPhysics';
+import { createCarState, speedOf } from '../src/domain/car/CarState';
+import { NEUTRAL_INPUT, type CarInput } from '../src/domain/car/CarInput';
+import { TrackWorld } from '../src/domain/track/TrackWorld';
+import type { TrackData } from '../src/domain/track/TrackData';
+import { DT } from '../src/domain/race/RaceSimulation';
+
+/** An empty flat test arena, optionally with extra objects. */
+function arena(extra: Partial<TrackData> = {}): TrackWorld {
+  return new TrackWorld({
+    id: 'test',
+    name: 'test',
+    subtitle: '',
+    start: { pos: { x: 0, z: 0 }, heading: 0 },
+    route: [],
+    gates: [],
+    roads: [],
+    buildings: [],
+    ramps: [],
+    boostPads: [],
+    trees: [],
+    bounds: { minX: -2000, maxX: 2000, minZ: -2000, maxZ: 2000 },
+    medals: { author: 0, gold: 0, silver: 0, bronze: 0 },
+    ...extra,
+  });
+}
+
+const input = (i: Partial<CarInput>): CarInput => ({ ...NEUTRAL_INPUT, ...i });
+
+function run(world: TrackWorld, seconds: number, i: CarInput | ((t: number) => CarInput)) {
+  const physics = new CarPhysics();
+  const car = createCarState({ x: 0, z: 0 }, 0, 0);
+  const ticks = Math.round(seconds / DT);
+  const events: string[] = [];
+  for (let t = 0; t < ticks; t++) {
+    physics.step(car, typeof i === 'function' ? i(t * DT) : i, world, DT);
+    events.push(...car.events.map((e) => e.type));
+  }
+  return { car, events };
+}
+
+describe('CarPhysics', () => {
+  it('accelerates forward (+Z at yaw 0) and approaches top speed', () => {
+    const { car } = run(arena(), 8, input({ throttle: 1 }));
+    expect(car.pos.z).toBeGreaterThan(150);
+    expect(Math.abs(car.pos.x)).toBeLessThan(0.01);
+    expect(speedOf(car)).toBeGreaterThan(40);
+    expect(speedOf(car)).toBeLessThanOrEqual(52.5);
+  });
+
+  it('steering right turns the car to the right (towards -X when heading +Z)', () => {
+    const { car } = run(arena(), 3, (t) => input({ throttle: 1, steer: t > 1 ? 1 : 0 }));
+    expect(car.pos.x).toBeLessThan(-5);
+  });
+
+  it('drifting creates slip, earns boost and ends with an event', () => {
+    const { car, events } = run(arena(), 5, (t) =>
+      input({ throttle: 1, steer: t > 2 && t < 4 ? 1 : 0, drift: t > 2 && t < 4 }),
+    );
+    expect(car.boost).toBeGreaterThan(5);
+    expect(events).toContain('driftEnd');
+  });
+
+  it('jumps and lands back on the ground', () => {
+    const { car, events } = run(arena(), 3, (t) => input({ jump: t > 0.5 && t < 0.6 }));
+    expect(events).toContain('jump');
+    expect(events).toContain('land');
+    expect(car.grounded).toBe(true);
+    expect(car.pos.y).toBe(0);
+  });
+
+  it('a kicker launches the car into the air', () => {
+    const world = arena({
+      ramps: [{ kind: 'kicker', center: { x: 0, z: 120 }, heading: 0, length: 15, width: 8, height: 2.6 }],
+    });
+    let maxY = 0;
+    run(world, 6, () => input({ throttle: 1 }));
+    const physics = new CarPhysics();
+    const car = createCarState({ x: 0, z: 0 }, 0, 0);
+    for (let t = 0; t < 6 / DT; t++) {
+      physics.step(car, input({ throttle: 1 }), world, DT);
+      maxY = Math.max(maxY, car.pos.y);
+    }
+    expect(maxY).toBeGreaterThan(4);
+  });
+
+  it('buildings are solid walls', () => {
+    const world = arena({
+      buildings: [
+        {
+          footprint: [
+            { x: -20, z: 50 },
+            { x: 20, z: 50 },
+            { x: 20, z: 70 },
+            { x: -20, z: 70 },
+          ],
+          height: 15,
+          style: 0,
+        },
+      ],
+    });
+    const { car, events } = run(world, 5, input({ throttle: 1 }));
+    expect(car.pos.z).toBeLessThan(50);
+    expect(events).toContain('wallHit');
+  });
+});
