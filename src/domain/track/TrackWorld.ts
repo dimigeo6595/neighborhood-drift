@@ -72,6 +72,21 @@ export class TrackWorld {
       };
       this.buildingGrid.insert(ib, ib.minX, ib.minZ, ib.maxX, ib.maxZ);
     }
+    // Obstacles (parked cars, kiosks...) collide exactly like small buildings.
+    for (const o of data.obstacles ?? []) {
+      const xs = o.footprint.map((p) => p.x);
+      const zs = o.footprint.map((p) => p.z);
+      const ib: IndexedBuilding = {
+        footprint: o.footprint,
+        height: o.height,
+        style: -1,
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minZ: Math.min(...zs),
+        maxZ: Math.max(...zs),
+      };
+      this.buildingGrid.insert(ib, ib.minX, ib.minZ, ib.maxX, ib.maxZ);
+    }
     for (const r of data.ramps) {
       const ext = Math.max(r.length, r.width) / 2 + 1;
       this.rampGrid.insert(r, r.center.x - ext, r.center.z - ext, r.center.x + ext, r.center.z + ext);
@@ -143,26 +158,43 @@ export class TrackWorld {
       }
     }
     if (n) return n;
-    // Buildings: the nearest edge of a footprint the point is in.
+    // Buildings and obstacles: the face we came through, i.e. the nearest edge whose
+    // outer side faces the car (picking just the nearest edge can return a side face
+    // whose normal points *into* the car's motion, which pins the car in place).
     const p = { x: px, z: pz };
     for (const b of this.buildingGrid.query(px, pz)) {
       if (px < b.minX - 0.5 || px > b.maxX + 0.5 || pz < b.minZ - 0.5 || pz > b.maxZ + 0.5) continue;
       if (!pointInPolygon(p, b.footprint)) continue;
-      let bd = Infinity;
       const fp = b.footprint;
+      let bestFacing = Infinity;
+      let bestAny = Infinity;
+      let facing: Vec2 | undefined;
+      let any: Vec2 | undefined;
       for (let i = 0; i < fp.length; i++) {
         const a = fp[i];
         const c = fp[(i + 1) % fp.length];
+        const dx = c.x - a.x;
+        const dz = c.z - a.z;
+        const l = Math.hypot(dx, dz) || 1;
+        let nx = -dz / l;
+        let nz = dx / l;
+        const mx = (a.x + c.x) / 2;
+        const mz = (a.z + c.z) / 2;
+        if (pointInPolygon({ x: mx + nx * 0.05, z: mz + nz * 0.05 }, fp)) {
+          nx = -nx;
+          nz = -nz;
+        }
         const d = distToSegment(px, pz, a, c);
-        if (d < bd) {
-          bd = d;
-          const dx = c.x - a.x;
-          const dz = c.z - a.z;
-          const l = Math.hypot(dx, dz) || 1;
-          n = orient(-dz / l, dx / l, a.x, a.z);
+        if ((toward.x - mx) * nx + (toward.z - mz) * nz > 0 && d < bestFacing) {
+          bestFacing = d;
+          facing = { x: nx, z: nz };
+        }
+        if (d < bestAny) {
+          bestAny = d;
+          any = orient(nx, nz, a.x, a.z);
         }
       }
-      return n;
+      return facing ?? any;
     }
     // Ramp sides / back: along the ramp's own axes.
     for (const r of this.rampGrid.query(px, pz)) {

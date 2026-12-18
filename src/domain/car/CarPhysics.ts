@@ -283,8 +283,15 @@ export class CarPhysics {
     }
 
     // Hit a wall: reflect the velocity off the estimated wall normal, then try to slide.
-    const n = this.wallNormal(s, world, nx, nz);
-    const vn = s.vel.x * n.x + s.vel.z * n.z;
+    let n = this.wallNormal(s, world, nx, nz);
+    let vn = s.vel.x * n.x + s.vel.z * n.z;
+    if (vn >= 0) {
+      // We can't move but the normal says we're not moving into anything: never let
+      // the car freeze. Treat it as a head-on contact against the direction of travel.
+      const sp = Math.hypot(s.vel.x, s.vel.z) || 1;
+      n = { x: -s.vel.x / sp, z: -s.vel.z / sp };
+      vn = -sp;
+    }
     if (vn < 0) {
       const c = this.cfg;
       const speed = Math.hypot(s.vel.x, s.vel.z) || 1;

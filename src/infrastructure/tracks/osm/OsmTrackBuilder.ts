@@ -5,6 +5,7 @@ import { buildCorridor } from '../../../domain/track/Corridor';
 import type { BoostPad, Building, Gate, Medals, Ramp, Road, TrackData } from '../../../domain/track/TrackData';
 import { TrackWorld } from '../../../domain/track/TrackWorld';
 import type { OsmData, OsmWay } from './OsmParser';
+import { corridorClearance, decorate, type SceneContext } from './Decorator';
 
 export interface LatLon {
   lat: number;
@@ -21,6 +22,12 @@ export interface OsmTrackOptions {
   waypoints?: LatLon[];
   /** Route through these OSM node ids, in order (exact; takes precedence over waypoints). */
   viaNodes?: string[];
+  /** Allow routes straight across squares (default true). */
+  plazaCut?: boolean;
+  /** Add generic scenery: parked cars, lamps, poles, roof types, shop fronts (default true). */
+  decorate?: boolean;
+  /** A hand-made scene for a specific place (layout of a square, landmarks...). */
+  scene?: (ctx: SceneContext) => void;
   /** Target length of an automatically generated route, in meters. */
   targetLength?: number;
   seed?: number;
@@ -95,6 +102,8 @@ interface GraphEdge {
   len: number;
   width: number;
   major: boolean;
+  /** Pedestrian street / square crossing: no parked cars here. */
+  ped?: boolean;
 }
 
 interface GraphNode {
@@ -145,12 +154,13 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
       if (prev) {
         const len = Math.hypot(g.p.x - prev.p.x, g.p.z - prev.p.z);
         // Game rule: one-way streets are drivable both ways (it's a race, not a driving test).
-        prev.edges.push({ to: g.id, len, width, major });
-        g.edges.push({ to: prev.id, len, width, major });
+        const ped = w.tags.highway === 'pedestrian';
+        prev.edges.push({ to: g.id, len, width, major, ped });
+        g.edges.push({ to: prev.id, len, width, major, ped });
       }
       prev = g;
     }
-    if (pts.length >= 2) roads.push({ points: pts, width, major });
+    if (pts.length >= 2) roads.push({ points: pts, width, major, ...(w.tags.highway === 'pedestrian' ? { ped: true } : {}) });
   }
 
   // ---------------------------------------------------------------- plazas
@@ -158,7 +168,7 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
   // so a route can cut through the middle of the square (that's the fun line).
   const plazas: Vec2[][] = [];
   for (const w of osm.ways) {
-    if (!isPlaza(w)) continue;
+    if (!isPlaza(w) || opt.plazaCut === false) continue;
     const poly = w.refs.map((r) => osm.nodes.get(r)).filter((n) => !!n).map((n) => project(n!.lat, n!.lon));
     if (poly.length > 2 && dist(poly[0], poly[poly.length - 1]) < 0.01) poly.pop();
     if (poly.length < 3) continue;
@@ -171,8 +181,8 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
         const mid = { x: (a.p.x + c.p.x) / 2, z: (a.p.z + c.p.z) / 2 };
         const len = dist(a.p, c.p);
         if (len < 15 || !pointInPolygon(mid, poly) || a.edges.some((e) => e.to === c.id)) continue;
-        a.edges.push({ to: c.id, len, width: PLAZA_LANE, major: false });
-        c.edges.push({ to: a.id, len, width: PLAZA_LANE, major: false });
+        a.edges.push({ to: c.id, len, width: PLAZA_LANE, major: false, ped: true });
+        c.edges.push({ to: a.id, len, width: PLAZA_LANE, major: false, ped: true });
       }
     }
   }
@@ -204,9 +214,11 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
   }
   const rawPts = routeIds.map((id) => graph.get(id)!.p);
   const rawWidths = routeIds.slice(0, -1).map((id, i) => graph.get(id)!.edges.find((e) => e.to === routeIds[i + 1])?.width ?? 6.5);
+  const rawPed = routeIds.slice(0, -1).map((id, i) => graph.get(id)!.edges.find((e) => e.to === routeIds[i + 1])?.ped ?? false);
   const keep = simplify(rawPts, 0.8);
   const route = keep.map((i) => rawPts[i]);
   const widths = keep.slice(0, -1).map((i, k) => Math.min(...rawWidths.slice(i, keep[k + 1])));
+  const pedSeg = keep.slice(0, -1).map((i, k) => rawPed.slice(i, keep[k + 1]).some(Boolean));
   const halfWidths = widths.map((w) => w / 2 + SIDEWALK);
   // The playable area must contain the whole route, even where it leaves the export box a little.
   const re = extents(route, 40);
@@ -378,6 +390,24 @@ export function buildTrackFromOsm(osm: OsmData, opt: OsmTrackOptions): TrackData
     bounds,
     medals: { author: 0, gold: 0, silver: 0, bronze: 0 },
   };
+  const ctx: SceneContext = {
+    data,
+    project,
+    rng,
+    widths,
+    halfWidths,
+    pedSeg,
+    cum,
+    gateDists,
+    startDist,
+    finishDist,
+    junctions: [...graph.values()].filter((g) => g.edges.length >= 3).map((g) => g.p),
+    corridorClearance: (p: Vec2) => corridorClearance(route, halfWidths, p),
+  };
+  if (opt.decorate !== false) decorate(ctx);
+  opt.scene?.(ctx);
+  // Scenery must never sit inside the racing corridor, unless it is meant to (none is, for now).
+  if (data.props) data.props = data.props.filter((pr) => ctx.corridorClearance({ x: pr.x, z: pr.z }) > 0.3 || pr.k === 'car' || pr.k === 'van');
   data.medals = calibrateMedals(data, total);
   return data;
 }

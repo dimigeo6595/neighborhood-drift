@@ -46,8 +46,11 @@ The bundled track was generated with:
 
 ```bash
 npm run import-osm -- map.osm --id plateia-makrygianni --name "Πλατεία Μακρυγιάννη" \
-  --via 360600637,270935200,251119575,251119573,270935201,251120300,251120302,360600637
+  --no-plaza-cut --scene plateia-makrygianni \
+  --via 360600637,2293898575,1858460724,270935200,251119575,251119573,270935201,251120300,251120302,360600637
 ```
+
+Every real track also gets generic Athenian scenery (parked cars along the kerbs, half on the pavement in narrow streets; globe street lamps; utility poles with overhead wires; a mix of flat roofs with solar heaters and red-tiled hip roofs; shop fronts on the route). A place can add a hand-made scene (`scripts/scenes/*.ts`): the Πλατεία Μακρυγιάννη scene lays out the real park from street-level and aerial photos (dirt beds and hedges, bitter-orange trees, pines and a cypress, the paved path, the fenced playground, the kiosk at the northern tip, café parasols at the south-east corner). Track-limit barriers are only drawn where there is no building wall.
 
 Squares (`place=square`) become paved, drivable ground with a straight "virtual street" across them, so a route can cut through the middle. A route that returns to its start stops short of it, so the finish never overlaps the start.
 

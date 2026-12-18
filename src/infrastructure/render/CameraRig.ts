@@ -36,22 +36,24 @@ export class CameraRig {
 
   update(pose: Pose, car: CarState, dt: number): void {
     if (this.orbit) {
-      // Menu: a slow cinematic swing around the back of the bot car (stays over the road).
-      this.orbitAngle += dt * 0.35;
-      const a = pose.yaw + Math.PI + Math.sin(this.orbitAngle) * 1.1;
-      let r = 11;
+      // Menu: a high, slowly swinging chase shot behind the bot car (stays over the road).
+      this.orbitAngle += dt * 0.3;
+      const travel = Math.hypot(car.vel.x, car.vel.z) > 3 ? Math.atan2(car.vel.x, car.vel.z) : pose.yaw;
+      const a = travel + Math.PI + Math.sin(this.orbitAngle) * 0.35;
+      let r = 12;
       for (let d = 2; d <= r; d += 0.5) {
-        if (this.heightAt(pose.x + Math.sin(a) * d, pose.z + Math.cos(a) * d) > pose.y + 3) {
+        if (this.heightAt(pose.x + Math.sin(a) * d, pose.z + Math.cos(a) * d) > pose.y + 5) {
           r = Math.max(4, d - 1);
           break;
         }
       }
       const tx = pose.x + Math.sin(a) * r;
       const tz = pose.z + Math.cos(a) * r;
-      this.camera.position.x += (tx - this.camera.position.x) * Math.min(1, dt * 4);
-      this.camera.position.y += (pose.y + 3.6 - this.camera.position.y) * Math.min(1, dt * 4);
-      this.camera.position.z += (tz - this.camera.position.z) * Math.min(1, dt * 4);
-      this.camera.lookAt(pose.x, pose.y + 1.2, pose.z);
+      const k = Math.min(1, dt * 3);
+      this.camera.position.x += (tx - this.camera.position.x) * k;
+      this.camera.position.y += (pose.y + 6.5 - this.camera.position.y) * k;
+      this.camera.position.z += (tz - this.camera.position.z) * k;
+      this.camera.lookAt(pose.x, pose.y + 1, pose.z);
       return;
     }
 

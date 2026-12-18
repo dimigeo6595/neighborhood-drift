@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { buildScenery } from './SceneryBuilder';
+import { convexHull } from '../tracks/osm/Decorator';
 import { createRng, forwardOf, rightOf, wrapAngle, type Vec2 } from '../../domain/math/vec';
 import type { Barrier, Building, Gate, Ramp, TrackData } from '../../domain/track/TrackData';
 import { rampHeightAt, type TrackWorld } from '../../domain/track/TrackWorld';
-import { asphaltTexture, barrierTexture, boostPadTexture, checkerTexture, chevronTexture, facadeTexture, rampTexture, sidewalkTexture } from './textures';
+import { asphaltTexture, barrierTexture, boostPadTexture, checkerTexture, chevronTexture, facadeAwningTexture, facadeTexture, rampTexture, roofTileTexture, shopTexture, sidewalkTexture } from './textures';
 
 /** Facade tints: whites, creams, ochres, pastel; index 6 = kiosk. */
 const FACADE_COLORS = [0xffffff, 0xf3e6cc, 0xe8d3a8, 0xd9d6cf, 0xf1e2a0, 0xe9c4b0, 0x2f6fa8];
@@ -28,11 +30,12 @@ export function buildWorld(data: TrackData, world: TrackWorld, shadows: boolean)
   const root = new THREE.Group();
   root.add(buildGround(data, shadows));
   root.add(buildRoads(data, shadows));
-  if (data.plazas?.length) root.add(buildPlazas(data.plazas, shadows));
+  if (data.plazas?.length && !data.areas?.length) root.add(buildPlazas(data.plazas, shadows));
   root.add(buildMarkings(data));
   root.add(buildBuildings(data.buildings, shadows));
   root.add(buildRoofDetails(data.buildings));
   root.add(buildTrees(data.trees, shadows));
+  root.add(buildScenery(data, shadows));
   for (const r of data.ramps) root.add(buildRamp(r, shadows));
   if (data.barriers.length) {
     root.add(buildBarriers(data.barriers, shadows));
@@ -96,9 +99,11 @@ function buildRoads(data: TrackData, shadows: boolean): THREE.Group {
   const group = new THREE.Group();
   const swMat = new THREE.MeshStandardMaterial({ map: sidewalkTexture(), roughness: 0.95 });
   const roadMat = new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.9 });
+  const pedMat = new THREE.MeshStandardMaterial({ map: sidewalkTexture(), color: 0xe6d3c4, roughness: 0.9 });
   for (const r of data.roads) {
     const sw = new THREE.Mesh(stripGeometry(r.points, r.width + SIDEWALK * 2, 0.03, 3), swMat);
-    const road = new THREE.Mesh(stripGeometry(r.points, r.width, 0.06, 10), roadMat);
+    // Pedestrian streets are paved with slabs, cars only "visit".
+    const road = new THREE.Mesh(stripGeometry(r.points, r.width, r.ped ? 0.065 : 0.06, r.ped ? 2.2 : 10), r.ped ? pedMat : roadMat);
     sw.receiveShadow = road.receiveShadow = shadows;
     group.add(sw, road);
   }
@@ -148,6 +153,7 @@ function buildMarkings(data: TrackData): THREE.Group {
   });
 
   data.roads.forEach((r, ri) => {
+    if (r.ped) return;
     const a = r.points[0];
     const b = r.points[r.points.length - 1];
     const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -209,19 +215,61 @@ function intersect(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2): Vec2 | undefined {
 
 // ------------------------------------------------------------------ buildings
 
-function buildBuildings(buildings: Building[], shadows: boolean): THREE.Mesh {
-  const pos: number[] = [];
-  const nor: number[] = [];
-  const uv: number[] = [];
-  const col: number[] = [];
+/** Collects one merged mesh's attributes. */
+class MeshData {
+  pos: number[] = [];
+  nor: number[] = [];
+  uv: number[] = [];
+  col: number[] = [];
+  push(x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, c: THREE.Color, shade = 1): void {
+    this.pos.push(x, y, z);
+    this.nor.push(nx, ny, nz);
+    this.uv.push(u, v);
+    this.col.push(c.r * shade, c.g * shade, c.b * shade);
+  }
+  mesh(mat: THREE.Material, shadows: boolean): THREE.Mesh {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    const m = new THREE.Mesh(g, mat);
+    m.castShadow = m.receiveShadow = shadows;
+    return m;
+  }
+}
+
+/**
+ * Buildings as a few merged meshes: facades (two variants), shop-front ground floors,
+ * flat concrete roofs and red-tiled hip roofs.
+ */
+function buildBuildings(buildings: Building[], shadows: boolean): THREE.Group {
+  const facades = [new MeshData(), new MeshData()];
+  const shops = new MeshData();
+  const flat = new MeshData();
+  const tiled = new MeshData();
   const c = new THREE.Color();
+  const white = new THREE.Color(0xffffff);
   const FLOOR = 3.1;
   const BAY = 3.6;
+  const SHOP_H = 3.8;
+
+  const quad = (m: MeshData, a: Vec2, d: Vec2, y0: number, y1: number, u1: number, v0: number, v1: number, nx: number, nz: number, out: boolean, col: THREE.Color, shadeBottom: number) => {
+    const A0 = [a.x, y0, a.z, 0, v0];
+    const B0 = [d.x, y0, d.z, u1, v0];
+    const A1 = [a.x, y1, a.z, 0, v1];
+    const B1 = [d.x, y1, d.z, u1, v1];
+    for (const v of out ? [A0, B0, B1, A0, B1, A1] : [A0, B1, B0, A0, A1, B1]) {
+      m.push(v[0], v[1], v[2], nx, 0, nz, v[3], v[4], col, v[1] === y0 ? shadeBottom : 1);
+    }
+  };
 
   for (const b of buildings) {
     c.setHex(FACADE_COLORS[b.style] ?? 0xffffff);
     const fp = b.footprint;
     const h = b.height;
+    const facade = facades[b.facade === 1 ? 1 : 0];
+    const shop = b.shop && h > SHOP_H + 2;
     for (let i = 0; i < fp.length; i++) {
       const a = fp[i];
       const d = fp[(i + 1) % fp.length];
@@ -235,50 +283,67 @@ function buildBuildings(buildings: Building[], shadows: boolean): THREE.Mesh {
         nx = -nx;
         nz = -nz;
       }
+      const out = -dz * nx + dx * nz > 0;
       const bays = Math.max(1, Math.round(len / BAY));
-      const floors = h / FLOOR;
-      // Pick winding so the triangle normal matches the outward normal.
-      const outwardIsDefault = -dz * nx + dx * nz > 0;
-      const A0 = [a.x, 0, a.z, 0, 0];
-      const B0 = [d.x, 0, d.z, bays, 0];
-      const A1 = [a.x, h, a.z, 0, floors];
-      const B1 = [d.x, h, d.z, bays, floors];
-      const tris = outwardIsDefault ? [A0, B0, B1, A0, B1, A1] : [A0, B1, B0, A0, A1, B1];
-      for (const v of tris) {
-        pos.push(v[0], v[1], v[2]);
-        nor.push(nx, 0, nz);
-        uv.push(v[3], v[4]);
-        // Ground floor a bit darker (shops), top a bit lighter.
-        const shade = v[1] === 0 ? 0.78 : 1;
-        col.push(c.r * shade, c.g * shade, c.b * shade);
+      if (shop) {
+        quad(shops, a, d, 0, SHOP_H, Math.max(1, Math.round(len / 4)) / 4, 0, 1, nx, nz, out, white, 1);
+        quad(facade, a, d, SHOP_H, h, bays, 0, (h - SHOP_H) / FLOOR, nx, nz, out, c, 0.95);
+      } else {
+        quad(facade, a, d, 0, h, bays, 0, h / FLOOR, nx, nz, out, c, 0.78);
       }
     }
-    // Roof
+    // Roof: a flat slab, or a red-tiled hip roof (pyramid to the centroid) on convex footprints.
     const contour = fp.map((p) => new THREE.Vector2(p.x, p.z));
-    const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-    const roofShade = 0.82;
-    for (const t of tris) {
-      const [i0, i1, i2] = t;
-      const p0 = fp[i0], p1 = fp[i1], p2 = fp[i2];
-      const cross = (p1.x - p0.x) * (p2.z - p0.z) - (p1.z - p0.z) * (p2.x - p0.x);
-      const order = cross < 0 ? [p0, p1, p2] : [p0, p2, p1];
-      for (const p of order) {
-        pos.push(p.x, h, p.z);
-        nor.push(0, 1, 0);
-        uv.push(0.05, 0.95);
-        col.push(c.r * roofShade, c.g * roofShade, c.b * roofShade);
+    if (b.roof === 'tiled') {
+      const hull = convexHull(fp);
+      const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
+      const cz = hull.reduce((s, p) => s + p.z, 0) / hull.length;
+      const span = Math.min(...hull.map((p) => Math.hypot(p.x - cx, p.z - cz)));
+      const top = h + Math.min(2.4, Math.max(1.2, span * 0.45));
+      for (let i = 0; i < hull.length; i++) {
+        const a = hull[i];
+        const d = hull[(i + 1) % hull.length];
+        // Eaves overhang a little.
+        const ea = { x: cx + (a.x - cx) * 1.06, z: cz + (a.z - cz) * 1.06 };
+        const ed = { x: cx + (d.x - cx) * 1.06, z: cz + (d.z - cz) * 1.06 };
+        const ux = ed.x - ea.x, uz = ed.z - ea.z;
+        const vx = cx - ea.x, vy = top - h, vz = cz - ea.z;
+        // Face normal = u × v, with u = eave edge (ux, 0, uz) and v = eave → apex (vx, vy, vz).
+        let nx = -uz * vy;
+        let ny = uz * vx - ux * vz;
+        let nz = ux * vy;
+        if (ny < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        const l = Math.hypot(nx, ny, nz) || 1;
+        const cross = ux * vz - uz * vx;
+        const tri = cross < 0 ? [ea, ed] : [ed, ea];
+        const elen = Math.hypot(ux, uz);
+        tiled.push(tri[0].x, h - 0.1, tri[0].z, nx / l, ny / l, nz / l, 0, 0, white);
+        tiled.push(tri[1].x, h - 0.1, tri[1].z, nx / l, ny / l, nz / l, elen / 3, 0, white);
+        tiled.push(cx, top, cz, nx / l, ny / l, nz / l, elen / 6, Math.hypot(vx, vy, vz) / 3, white);
+      }
+    } else {
+      const tris = THREE.ShapeUtils.triangulateShape(contour, []);
+      for (const t of tris) {
+        const [i0, i1, i2] = t;
+        const p0 = fp[i0], p1 = fp[i1], p2 = fp[i2];
+        const cross = (p1.x - p0.x) * (p2.z - p0.z) - (p1.z - p0.z) * (p2.x - p0.x);
+        for (const p of cross < 0 ? [p0, p1, p2] : [p0, p2, p1]) flat.push(p.x, h, p.z, 0, 1, 0, 0.05, 0.95, c, 0.82);
       }
     }
   }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  const mat = new THREE.MeshStandardMaterial({ map: facadeTexture(), vertexColors: true, roughness: 0.85 });
-  const mesh = new THREE.Mesh(g, mat);
-  mesh.castShadow = mesh.receiveShadow = shadows;
-  return mesh;
+  const g = new THREE.Group();
+  g.add(
+    facades[0].mesh(new THREE.MeshStandardMaterial({ map: facadeTexture(), vertexColors: true, roughness: 0.85 }), shadows),
+    facades[1].mesh(new THREE.MeshStandardMaterial({ map: facadeAwningTexture(), vertexColors: true, roughness: 0.85 }), shadows),
+    shops.mesh(new THREE.MeshStandardMaterial({ map: shopTexture(), vertexColors: true, roughness: 0.6 }), shadows),
+    flat.mesh(new THREE.MeshStandardMaterial({ map: facadeTexture(), vertexColors: true, roughness: 0.9 }), shadows),
+    tiled.mesh(new THREE.MeshStandardMaterial({ map: roofTileTexture(), vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), shadows),
+  );
+  return g;
 }
 
 function pointInside(p: Vec2, poly: Vec2[]): boolean {
@@ -297,7 +362,7 @@ function buildRoofDetails(buildings: Building[]): THREE.Group {
   const tanks: THREE.Matrix4[] = [];
   const q = new THREE.Quaternion();
   for (const b of buildings) {
-    if (b.height < 6 || rng() < 0.35) continue;
+    if (b.height < 6 || b.roof === 'tiled' || rng() < 0.35) continue;
     const xs = b.footprint.map((p) => p.x);
     const zs = b.footprint.map((p) => p.z);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2 + (rng() - 0.5) * 4;
@@ -379,6 +444,7 @@ function buildBarriers(barriers: Barrier[], shadows: boolean): THREE.Mesh {
   const W = 0.7;
   const parts: THREE.BufferGeometry[] = [];
   for (const b of barriers) {
+    if (b.hidden) continue;
     const dx = b.b.x - b.a.x;
     const dz = b.b.z - b.a.z;
     const len = Math.hypot(dx, dz);

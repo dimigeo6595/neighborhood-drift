@@ -26,6 +26,12 @@ export interface TrackData {
   trees: Vec2[];
   /** Paved pedestrian squares (rendered as paving; drivable like any open ground). */
   plazas?: Vec2[][];
+  /** Ground patches drawn over the base ground (park dirt, grass, stone paving). */
+  areas?: Area[];
+  /** Solid things that are not buildings: parked cars, kiosks... (collide like walls). */
+  obstacles?: Obstacle[];
+  /** Scenery (visual only): parked cars, trees, lamps, benches, poles... */
+  props?: Prop[];
   /** Playable area; outside of it there are invisible walls. */
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** Medal thresholds in milliseconds (lower is better). */
@@ -42,11 +48,42 @@ export interface Road {
   width: number;
   /** Main roads get lane markings. */
   major: boolean;
+  /** Pedestrian street: paved, no lane markings. */
+  ped?: boolean;
 }
 
 export interface Barrier {
   a: Vec2;
   b: Vec2;
+  /** Collision only: hidden where it runs along a building wall anyway. */
+  hidden?: boolean;
+}
+
+export type AreaKind = 'dirt' | 'grass' | 'paving' | 'stone';
+
+export interface Area {
+  kind: AreaKind;
+  polygon: Vec2[];
+}
+
+export interface Obstacle {
+  footprint: Vec2[];
+  height: number;
+}
+
+export type PropKind =
+  | 'car' | 'van' | 'lamp' | 'bench' | 'kiosk' | 'parasol' | 'table'
+  | 'pine' | 'orange' | 'cypress' | 'palm' | 'olive'
+  | 'hedge' | 'fence' | 'slide' | 'swing' | 'spring' | 'bin' | 'pole' | 'planter';
+
+/** One piece of scenery. h = heading (rad), s = size/length (m), c = colour (0xRRGGBB). */
+export interface Prop {
+  k: PropKind;
+  x: number;
+  z: number;
+  h?: number;
+  s?: number;
+  c?: number;
 }
 
 export interface Building {
@@ -54,6 +91,12 @@ export interface Building {
   height: number;
   /** Index into the renderer's facade palette. */
   style: number;
+  /** Red-tiled hip roof instead of a flat concrete one. */
+  roof?: 'flat' | 'tiled';
+  /** Ground floor is a shop front. */
+  shop?: boolean;
+  /** Facade variant: 0 = balconies, 1 = balconies with tent awnings. */
+  facade?: number;
 }
 
 export type RampKind = 'kicker' | 'bump';
