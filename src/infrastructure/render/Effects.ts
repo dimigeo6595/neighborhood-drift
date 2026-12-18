@@ -81,12 +81,16 @@ export class Particles {
     this.startSize[i] = size;
   }
 
+  private alive = false;
+
   update(dt: number): void {
+    let any = false;
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] <= 0) {
         this.alpha[i] = 0;
         continue;
       }
+      any = true;
       this.life[i] -= dt;
       const t = 1 - this.life[i] / this.maxLife[i];
       const k = i * 3;
@@ -98,6 +102,9 @@ export class Particles {
       this.size[i] = this.startSize[i] * (1 + t * 2.2);
       this.alpha[i] = Math.max(0, (1 - t) * 0.55);
     }
+    // Nothing alive now and nothing last frame either: no need to upload anything.
+    if (!any && !this.alive) return;
+    this.alive = any;
     const g = this.points.geometry;
     g.attributes.position.needsUpdate = true;
     g.attributes.aSize.needsUpdate = true;
@@ -144,14 +151,20 @@ export class SkidMarks {
       p.x + nx, p.y, p.z + nz,
     ];
     this.pos.set(quad, this.next * 18);
+    // Upload only the quad that changed, not the whole 100 KB buffer.
+    const attr = this.mesh.geometry.attributes.position as THREE.BufferAttribute;
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(this.next * 18, 18);
+    attr.needsUpdate = true;
     this.next = (this.next + 1) % this.max;
-    this.mesh.geometry.attributes.position.needsUpdate = true;
   }
 
   clear(): void {
     this.pos.fill(0);
     this.last = [null, null];
-    this.mesh.geometry.attributes.position.needsUpdate = true;
+    const attr = this.mesh.geometry.attributes.position as THREE.BufferAttribute;
+    attr.clearUpdateRanges();
+    attr.needsUpdate = true;
   }
 }
 

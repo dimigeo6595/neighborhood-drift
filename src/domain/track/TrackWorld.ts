@@ -120,6 +120,63 @@ export class TrackWorld {
     return h;
   }
 
+  /**
+   * The real normal of the solid thing at point p (a barrier, a building wall, a ramp side),
+   * oriented towards `toward` (the car's centre). Used for clean wall slides.
+   */
+  surfaceNormal(px: number, pz: number, toward: Vec2): Vec2 | undefined {
+    const orient = (nx: number, nz: number, ox: number, oz: number): Vec2 => {
+      const s = (toward.x - ox) * nx + (toward.z - oz) * nz >= 0 ? 1 : -1;
+      return { x: nx * s, z: nz * s };
+    };
+    // Barriers: perpendicular of the nearest segment.
+    let best = BARRIER_HALF_THICKNESS + 0.6;
+    let n: Vec2 | undefined;
+    for (const w of this.barrierGrid.query(px, pz)) {
+      const d = distToSegment(px, pz, w.a, w.b);
+      if (d < best) {
+        best = d;
+        const dx = w.b.x - w.a.x;
+        const dz = w.b.z - w.a.z;
+        const l = Math.hypot(dx, dz) || 1;
+        n = orient(-dz / l, dx / l, w.a.x, w.a.z);
+      }
+    }
+    if (n) return n;
+    // Buildings: the nearest edge of a footprint the point is in.
+    const p = { x: px, z: pz };
+    for (const b of this.buildingGrid.query(px, pz)) {
+      if (px < b.minX - 0.5 || px > b.maxX + 0.5 || pz < b.minZ - 0.5 || pz > b.maxZ + 0.5) continue;
+      if (!pointInPolygon(p, b.footprint)) continue;
+      let bd = Infinity;
+      const fp = b.footprint;
+      for (let i = 0; i < fp.length; i++) {
+        const a = fp[i];
+        const c = fp[(i + 1) % fp.length];
+        const d = distToSegment(px, pz, a, c);
+        if (d < bd) {
+          bd = d;
+          const dx = c.x - a.x;
+          const dz = c.z - a.z;
+          const l = Math.hypot(dx, dz) || 1;
+          n = orient(-dz / l, dx / l, a.x, a.z);
+        }
+      }
+      return n;
+    }
+    // Ramp sides / back: along the ramp's own axes.
+    for (const r of this.rampGrid.query(px, pz)) {
+      if (rampHeightAt(r, px, pz) <= 0) continue;
+      const f = forwardOf(r.heading);
+      const rt = rightOf(r.heading);
+      const { along, side } = toLocal(r.center, r.heading, px, pz);
+      const toSide = r.width / 2 - Math.abs(side);
+      const toBack = r.length / 2 - along;
+      return toSide < toBack ? orient(rt.x, rt.z, px, pz) : orient(f.x, f.z, px, pz);
+    }
+    return undefined;
+  }
+
   /** Swept test: does moving from `from` to `to` pass straight through a barrier? */
   crossesBarrier(from: Vec2, to: Vec2): boolean {
     for (const w of this.barrierGrid.query(to.x, to.z)) {

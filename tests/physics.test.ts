@@ -124,6 +124,16 @@ describe('CarPhysics', () => {
     expect(speedOf(car)).toBeGreaterThan(8);
   });
 
+  it('grazing a barrier at speed keeps most of the speed (walls are not sticky)', () => {
+    const world = arena({ barriers: [{ a: { x: -5, z: -500 }, b: { x: -5, z: 2000 } }] });
+    const physics = new CarPhysics();
+    const car = createCarState({ x: -3, z: 0 }, 0, 0);
+    car.vel.z = 40;
+    car.yaw = -0.12; // nose angled slightly into the barrier on the -X side (to the right)
+    for (let t = 0; t < 1 / DT; t++) physics.step(car, input({ throttle: 1 }), world, DT);
+    expect(speedOf(car)).toBeGreaterThan(34);
+  });
+
   it('can turn from standstill with gas pressed', () => {
     const { car } = run(arena(), 1, input({ throttle: 1, steer: 1 }));
     expect(Math.abs(car.yaw)).toBeGreaterThan(0.3);

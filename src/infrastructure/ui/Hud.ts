@@ -39,6 +39,16 @@ export class Hud {
   private readonly minimap: Minimap;
   private lastSpeed = -1;
   private lastTime = '';
+  private lastBoost = -1;
+  private lastFlags = '';
+  private lastDrift = -1;
+  private mapTimer = 0;
+  private timerMain!: HTMLElement;
+  private timerMs!: HTMLElement;
+  private speedEl!: HTMLElement;
+  private boostFill!: HTMLElement;
+  private boostEl!: HTMLElement;
+  private driftEl!: HTMLElement;
 
   constructor(
     parent: HTMLElement,
@@ -50,6 +60,13 @@ export class Hud {
     this.el.innerHTML = template(actions);
     parent.appendChild(this.el);
     this.minimap = new Minimap(this.$<HTMLCanvasElement>('.minimap'), game);
+    // Cache the elements touched every frame (no querySelector in the hot path).
+    this.timerMain = this.$('.timer .t-main');
+    this.timerMs = this.$('.timer small');
+    this.speedEl = this.$('.speed b');
+    this.boostFill = this.$('.boost-fill');
+    this.boostEl = this.$('.boost');
+    this.driftEl = this.$('.drift-live');
 
     this.$('.btn-play').addEventListener('click', () => actions.play());
     this.$('.btn-again').addEventListener('click', () => actions.restart());
@@ -158,31 +175,53 @@ export class Hud {
     setTimeout(() => r.classList.add('show'), 900);
   }
 
+  /**
+   * Per-frame HUD refresh. Only touches the DOM when a value actually changed:
+   * every DOM write costs style/layout work, which phones feel.
+   */
   update(dt: number): void {
     const g = this.game;
     const car = g.sim.car;
     const t = formatTime(g.raceTimeMs);
     if (t !== this.lastTime) {
+      const main = t.slice(0, -4);
+      if (main !== this.lastTime.slice(0, -4)) this.timerMain.textContent = main;
+      this.timerMs.textContent = t.slice(-4);
       this.lastTime = t;
-      this.$('.timer').innerHTML = `${t.slice(0, -4)}<small>${t.slice(-4)}</small>`;
     }
     const kmh = Math.round(speedOf(car) * 3.6);
     if (kmh !== this.lastSpeed) {
       this.lastSpeed = kmh;
-      this.$('.speed b').textContent = String(kmh);
+      this.speedEl.textContent = String(kmh);
     }
-    this.$<HTMLElement>('.boost-fill').style.transform = `scaleX(${car.boost / 100})`;
-    this.$('.boost').classList.toggle('active', car.boosting);
-    this.$('.boost').classList.toggle('turbo', car.turboTime > 0);
-    const dl = this.$('.drift-live');
-    if (car.drifting) {
-      dl.textContent = `DRIFT ${Math.round(car.driftScore)}`;
-      dl.classList.add('show');
-    } else dl.classList.remove('show');
+    const boost = Math.round(car.boost);
+    if (boost !== this.lastBoost) {
+      this.lastBoost = boost;
+      this.boostFill.style.transform = `scaleX(${boost / 100})`;
+    }
+    const flags = `${car.boosting ? 'b' : ''}${car.turboTime > 0 ? 't' : ''}`;
+    if (flags !== this.lastFlags) {
+      this.lastFlags = flags;
+      this.boostEl.classList.toggle('active', car.boosting);
+      this.boostEl.classList.toggle('turbo', car.turboTime > 0);
+    }
+    const drift = car.drifting ? Math.round(car.driftScore / 10) * 10 : -1;
+    if (drift !== this.lastDrift) {
+      if (drift < 0) this.driftEl.classList.remove('show');
+      else {
+        if (this.lastDrift < 0) this.driftEl.classList.add('show');
+        this.driftEl.textContent = `DRIFT ${drift}`;
+      }
+      this.lastDrift = drift;
+    }
 
     if (this.splitTimer > 0 && (this.splitTimer -= dt) <= 0) this.$('.split').classList.remove('show');
     if (this.centerTimer > 0 && (this.centerTimer -= dt) <= 0) this.$('.center-msg').classList.remove('show');
-    this.minimap.draw();
+    // The minimap doesn't need 60+ fps.
+    if ((this.mapTimer -= dt) <= 0) {
+      this.mapTimer = 1 / 20;
+      this.minimap.draw();
+    }
   }
 }
 
@@ -318,7 +357,7 @@ function template(a: HudActions): string {
   <div class="center-msg"></div>
   <div class="drift-live"></div>
   <div class="hud-bottom">
-    <div class="timer">0:00<small>.000</small></div>
+    <div class="timer"><span class="t-main">0:00</span><small>.000</small></div>
     <div class="dash">
       <div class="speed"><b>0</b><span>KM/H</span></div>
       <div class="boost"><div class="boost-fill"></div><span>BOOST</span></div>

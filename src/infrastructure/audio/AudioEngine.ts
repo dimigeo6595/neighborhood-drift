@@ -102,12 +102,19 @@ export class AudioEngine {
 
   setMuted(m: boolean): void {
     this.muted = m;
-    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.6, this.ctx.currentTime, 0.05);
+    if (this.ctx) this.master.gain.value = m ? 0 : 0.6;
   }
 
+  /** Smoothed values, written straight to AudioParam.value (see update()). */
+  private sm = { freq: 60, filter: 800, engine: 0, skid: 0, boost: 0 };
+
+  /**
+   * Called every frame. We smooth in JS and assign `.value` directly instead of calling
+   * setTargetAtTime() 60 times a second: on Safari/WebKit every automation call is kept
+   * on the parameter's timeline, which grows until the page slows down and gets killed.
+   */
   update(): void {
-    if (!this.ctx) return;
-    const t = this.ctx.currentTime;
+    if (!this.ctx || this.ctx.state !== 'running') return;
     const car = this.game.sim.car;
     const speed = speedOf(car);
     const inMenu = this.game.phase === 'menu';
@@ -117,14 +124,20 @@ export class AudioEngine {
     while (g < gears.length - 2 && speed > gears[g + 1]) g++;
     const rpm = (speed - gears[g]) / (gears[g + 1] - gears[g]);
     const throttle = Math.max(0, this.game.lastCommand.throttle);
-    const base = 55 + rpm * 120 + g * 8 + (car.grounded ? 0 : 40 * throttle);
-    this.engineOsc.frequency.setTargetAtTime(base, t, 0.03);
-    this.engineOsc2.frequency.setTargetAtTime(base * 0.5, t, 0.03);
-    this.engineFilter.frequency.setTargetAtTime(500 + throttle * 900 + speed * 10, t, 0.05);
-    this.engineGain.gain.setTargetAtTime(inMenu ? 0.04 : 0.09 + throttle * 0.06, t, 0.05);
     const skid = car.grounded && (car.drifting || car.slip > 5) ? Math.min(1, car.slip / 14) : 0;
-    this.skidGain.gain.setTargetAtTime(inMenu ? 0 : skid * 0.16, t, 0.04);
-    this.boostGain.gain.setTargetAtTime(!inMenu && (car.boosting || car.turboTime > 0) ? 0.25 : 0, t, 0.05);
+    const k = 0.25; // per-frame smoothing
+    const sm = this.sm;
+    sm.freq += (55 + rpm * 120 + g * 8 + (car.grounded ? 0 : 40 * throttle) - sm.freq) * k;
+    sm.filter += (500 + throttle * 900 + speed * 10 - sm.filter) * k;
+    sm.engine += ((inMenu ? 0.04 : 0.09 + throttle * 0.06) - sm.engine) * k;
+    sm.skid += ((inMenu ? 0 : skid * 0.16) - sm.skid) * k;
+    sm.boost += ((!inMenu && (car.boosting || car.turboTime > 0) ? 0.25 : 0) - sm.boost) * k;
+    this.engineOsc.frequency.value = sm.freq;
+    this.engineOsc2.frequency.value = sm.freq * 0.5;
+    this.engineFilter.frequency.value = sm.filter;
+    this.engineGain.gain.value = sm.engine;
+    this.skidGain.gain.value = sm.skid;
+    this.boostGain.gain.value = sm.boost;
   }
 
   private noiseBuffer(): AudioBuffer {

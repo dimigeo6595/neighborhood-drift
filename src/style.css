@@ -64,7 +64,7 @@ canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: 
   100% { opacity: 0; transform: translate(-50%, -12px); }
 }
 .top-right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.minimap { width: 140px; height: 140px; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45)); }
+.minimap { width: 140px; height: 140px; }
 .icon-btns { display: flex; gap: 6px; }
 .ib {
   min-width: 44px; height: 40px; border: 2px solid rgba(255, 255, 255, 0.25); background: var(--glass);
@@ -78,7 +78,7 @@ canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 }
 .timer {
   font-size: 58px; line-height: 0.95; font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
-  text-shadow: 3px 3px 0 var(--ink), 0 0 30px rgba(0, 0, 0, 0.5);
+  text-shadow: 3px 3px 0 var(--ink);
 }
 .timer small { font-size: 0.6em; color: var(--acid); }
 .dash { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
@@ -121,14 +121,16 @@ canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 
 /* ------------------------------------------------------------------ overlays */
 
-.overlay { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 0.35s; }
-.overlay.show { opacity: 1; pointer-events: auto; }
+.overlay { position: absolute; inset: 0; display: none; }
+.overlay.show { display: flex; animation: fadein 0.3s both; }
+.overlay.results.show { display: grid; }
+@keyframes fadein { from { opacity: 0; } }
 
 /* Menu: a street-racing poster over the live attract-mode camera. */
 .menu {
   background:
     linear-gradient(100deg, rgba(12, 11, 16, 0.94) 0%, rgba(12, 11, 16, 0.82) 38%, rgba(12, 11, 16, 0.1) 62%, rgba(12, 11, 16, 0) 100%);
-  display: flex; flex-direction: column; justify-content: space-between;
+  flex-direction: column; justify-content: space-between;
 }
 .tape {
   position: relative; height: 30px; overflow: hidden; display: flex; align-items: center; flex: none;
@@ -210,7 +212,7 @@ canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 @keyframes wobble { 50% { transform: rotate(4deg) scale(1.05); } }
 
 /* Results: big card, a medal sticker slapped on top, confetti for records. */
-.results { background: rgba(12, 11, 16, 0.6); display: grid; place-items: center; }
+.results { background: rgba(12, 11, 16, 0.6); place-items: center; }
 .res-card {
   position: relative; background: var(--ink); border: 3px solid #fff; padding: 22px 40px 24px; text-align: center;
   transform: skewX(-6deg); box-shadow: 12px 12px 0 var(--hot); max-width: 92vw;
@@ -257,10 +259,10 @@ canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: 
 .pad-right { right: 0; width: 48%; height: 70%; }
 .tb {
   display: grid; place-items: center; color: #fff; border: 3px solid rgba(255, 255, 255, 0.55);
-  background: rgba(12, 11, 16, 0.38); backdrop-filter: blur(3px); transition: transform 0.06s, filter 0.06s;
+  background: rgba(12, 11, 16, 0.38); transition: transform 0.06s;
 }
 .tb span { pointer-events: none; }
-.tb.on { transform: scale(0.92); filter: brightness(1.5); border-color: #fff; }
+.tb.on { transform: scale(0.92); border-color: #fff; background-color: rgba(255, 255, 255, 0.35); }
 .tb-left, .tb-right { width: 104px; height: 104px; border-radius: 26px; font-size: 40px; font-style: normal; }
 .pad-right .tb { position: absolute; border-radius: 50%; font-size: 15px; }
 .tb-gas {

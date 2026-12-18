@@ -39,11 +39,16 @@ export class TouchInput implements InputSource {
     parent.appendChild(this.root);
     for (const el of this.root.querySelectorAll<HTMLElement>('.tb')) this.buttons.set(el.dataset.b as ButtonName, el);
 
+    const invalidate = () => (this.rectsValid = false);
+    window.addEventListener('resize', invalidate);
+    window.addEventListener('orientationchange', invalidate);
+
     for (const pad of this.root.querySelectorAll<HTMLElement>('.pad')) {
       pad.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         pad.setPointerCapture(e.pointerId);
         this.track(e);
+        if (this.held.has(e.pointerId)) navigator.vibrate?.(6);
       });
       pad.addEventListener('pointermove', (e) => {
         if (pad.hasPointerCapture(e.pointerId)) this.track(e);
@@ -58,19 +63,45 @@ export class TouchInput implements InputSource {
     }
   }
 
+  /**
+   * Hit-test against cached button rectangles. (document.elementFromPoint would force
+   * a full layout on every finger move while the HUD is changing: a big jank source on phones.)
+   */
+  private rects: { name: ButtonName; r: DOMRect }[] = [];
+  private rectsValid = false;
+
+  private hit(x: number, y: number): ButtonName | undefined {
+    if (!this.rectsValid) {
+      this.rects = [...this.buttons].map(([name, el]) => ({ name, r: el.getBoundingClientRect() }));
+      this.rectsValid = true;
+    }
+    for (const { name, r } of this.rects) {
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return name;
+    }
+    return undefined;
+  }
+
   private track(e: PointerEvent): void {
-    const target = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('.tb');
-    const name = target?.dataset.b as ButtonName | undefined;
+    const name = this.hit(e.clientX, e.clientY);
     const prev = this.held.get(e.pointerId);
+    if (name === prev) return;
     if (name) this.held.set(e.pointerId, name);
     else this.held.delete(e.pointerId);
-    if (name && name !== prev) navigator.vibrate?.(6);
     this.refresh();
   }
 
+  private readonly lit = new Set<ButtonName>();
+
   private refresh(): void {
     const active = new Set(this.held.values());
-    for (const [name, el] of this.buttons) el.classList.toggle('on', active.has(name));
+    for (const [name, el] of this.buttons) {
+      const on = active.has(name);
+      if (on !== this.lit.has(name)) {
+        el.classList.toggle('on', on);
+        if (on) this.lit.add(name);
+        else this.lit.delete(name);
+      }
+    }
   }
 
   private isHeld(name: ButtonName): boolean {
@@ -103,6 +134,12 @@ export class TouchInput implements InputSource {
 
   setVisible(v: boolean): void {
     this.root.style.display = v ? '' : 'none';
+    this.rectsValid = false;
+  }
+
+  /** Call when the layout may have changed (e.g. the race HUD appears). */
+  invalidateLayout(): void {
+    this.rectsValid = false;
   }
 
   /** Restart is a HUD button; nothing to consume here. */

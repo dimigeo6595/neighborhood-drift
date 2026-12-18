@@ -111,7 +111,10 @@ async function main(): Promise<void> {
     if (game.phase === 'finished' && e.code === 'Escape') game.showMenu();
   });
 
-  game.events.on('phase', (p) => app.classList.toggle('in-race', p !== 'menu'));
+  game.events.on('phase', (p) => {
+    app.classList.toggle('in-race', p !== 'menu');
+    touch.invalidateLayout();
+  });
   app.classList.toggle('in-race', game.phase !== 'menu');
 
   const resize = () => renderer.resize(app.clientWidth, app.clientHeight);

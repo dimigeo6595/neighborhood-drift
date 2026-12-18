@@ -287,12 +287,20 @@ export class CarPhysics {
     const vn = s.vel.x * n.x + s.vel.z * n.z;
     if (vn < 0) {
       const c = this.cfg;
-      s.vel.x -= (1 + c.wallBounce) * vn * n.x;
-      s.vel.z -= (1 + c.wallBounce) * vn * n.z;
-      s.vel.x *= c.wallFriction;
-      s.vel.z *= c.wallFriction;
+      const speed = Math.hypot(s.vel.x, s.vel.z) || 1;
+      // How square the hit is: 0 = grazing, 1 = head-on.
+      const square = Math.min(1, -vn / speed);
+      // Grazing contacts just slide (no bounce); real hits bounce off.
+      const bounce = square > 0.3 ? c.wallBounce : 0;
+      s.vel.x -= (1 + bounce) * vn * n.x;
+      s.vel.z -= (1 + bounce) * vn * n.z;
+      // Friction grows with the square of the impact angle: grazing a barrier costs almost
+      // nothing (Trackmania-style smooth walls), a head-on hit costs a lot.
+      const keep = 1 - (1 - c.wallFriction) * square * square;
+      s.vel.x *= keep;
+      s.vel.z *= keep;
       if (-vn > 3) s.events.push({ type: 'wallHit', impact: -vn });
-      this.endDrift(s);
+      if (square > 0.35) this.endDrift(s);
       // Turn the car along the wall so it slides off instead of getting pinned.
       // Head-on, the player's steering decides which way.
       if (s.grounded) {
@@ -307,7 +315,10 @@ export class CarPhysics {
           tz = -tz;
         }
         const target = Math.atan2(tx, tz);
-        s.yaw = wrapAngle(s.yaw + wrapAngle(target - s.yaw) * 0.18);
+        // Shallow contact: line the car up with the wall right away so it stops rubbing.
+        const rate = square < 0.3 ? 0.6 : 0.18;
+        s.yaw = wrapAngle(s.yaw + wrapAngle(target - s.yaw) * rate);
+        s.yawRate *= 0.5;
       }
     }
     const sx = s.pos.x + s.vel.x * dt;
@@ -353,8 +364,11 @@ export class CarPhysics {
     const c = this.cfg;
     const f = forwardOf(s.yaw);
     const r = rightOf(s.yaw);
+    const centre = { x, z };
     let sx = 0;
     let sz = 0;
+    let nx = 0;
+    let nz = 0;
     for (const [ox, oz] of BODY_SAMPLES) {
       const lx = ox * c.halfWidth;
       const lz = oz * c.halfLength;
@@ -364,11 +378,19 @@ export class CarPhysics {
       if (world.groundHeight(x + wx, z + wz) > limit) {
         sx += wx;
         sz += wz;
+        // Prefer the true surface normal of whatever we touched.
+        const n = world.surfaceNormal(x + wx, z + wz, centre);
+        if (n) {
+          nx += n.x;
+          nz += n.z;
+        }
       }
     }
+    const ln = Math.hypot(nx, nz);
+    if (ln > 1e-6) return { x: nx / ln, z: nz / ln };
+    // Fallback: estimate from which body points are blocked.
     let l = Math.hypot(sx, sz);
     if (l < 1e-6) {
-      // Center sample only (symmetric): push straight back against the motion.
       sx = s.vel.x;
       sz = s.vel.z;
       l = Math.hypot(sx, sz) || 1;
@@ -380,9 +402,14 @@ export class CarPhysics {
     const c = this.cfg;
     if (s.grounded) {
       const g = world.groundHeight(s.pos.x, s.pos.z);
+      if (g - s.pos.y > this.cfg.stepHeight + 1) {
+        // Safety net: never "climb" a wall in one tick (that would launch the car into orbit).
+        s.vel.y = 0;
+        return;
+      }
       if (g >= s.pos.y - GROUND_SNAP) {
         // Follow the surface; the climb rate becomes vertical speed (kickers launch you).
-        s.vel.y = (g - s.pos.y) / dt;
+        s.vel.y = Math.min(25, (g - s.pos.y) / dt);
         s.pos.y = g;
         return;
       }
@@ -393,7 +420,7 @@ export class CarPhysics {
       this.endDrift(s);
     }
 
-    s.vel.y -= c.gravity * dt;
+    s.vel.y = Math.max(-80, Math.min(40, s.vel.y - c.gravity * dt));
     s.pos.y += s.vel.y * dt;
     const g = world.groundHeight(s.pos.x, s.pos.z);
     if (s.pos.y > g) return;

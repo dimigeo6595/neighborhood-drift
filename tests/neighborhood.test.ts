@@ -4,7 +4,6 @@ import type { TrackData } from '../src/domain/track/TrackData';
 import { TrackWorld } from '../src/domain/track/TrackWorld';
 import { RaceSimulation } from '../src/domain/race/RaceSimulation';
 import { ReferenceBot } from '../src/application/ReferenceBot';
-import { wrapAngle } from '../src/domain/math/vec';
 
 const track = data as unknown as TrackData;
 
